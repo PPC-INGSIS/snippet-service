@@ -32,7 +32,7 @@ class TestRunService(
         test: TestRun,
     ): RunTestResult =
         when (val found = snippets.find(userId, snippetId)) {
-            is FindSnippetResult.Found -> execute(found, test)
+            is FindSnippetResult.Found -> run(found, test)
 
             FindSnippetResult.NotFound -> RunTestResult.SnippetNotFound
 
@@ -45,13 +45,19 @@ class TestRunService(
         }
 
     /**
+     * Corre un test contra un snippet **que ya se buscó**.
+     *
+     * Existe para los trabajos en segundo plano, que corren todos los tests de un snippet: así bajan
+     * el contenido una vez y no una por test. Correr 5 tests eran 5 pedidos al asset service, y si el
+     * snippet se actualizaba en el medio, cada test corría contra un contenido distinto.
+     *
      * La versión sale del snippet y no del test: el test no elige con qué versión correr.
      *
      * Un test pasa solo si el snippet terminó. Si se cortó a mitad de camino —pidió un input que
      * el test no tenía, se pasó del límite de output— los outputs de hasta ahí podrían coincidir
      * por casualidad con los esperados, y eso no es un test que pasa.
      */
-    private fun execute(
+    fun run(
         found: FindSnippetResult.Found,
         test: TestRun,
     ): RunTestResult =
