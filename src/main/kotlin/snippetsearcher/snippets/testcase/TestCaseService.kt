@@ -22,7 +22,7 @@ class TestCaseService(
     private val snippets: SnippetRepository,
     private val access: SnippetAccess,
     private val testCases: TestCaseRepository,
-    private val ledger: TestRunLedger,
+    private val resultados: TestCaseResultStore,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -68,7 +68,7 @@ class TestCaseService(
         testCase.outputs = data.outputs
         val guardado = testCases.save(testCase)
         // El resultado guardado era de otro test: cambio lo que recibe o lo que espera
-        ledger.forget(testCaseId)
+        resultados.forget(testCaseId)
         return SaveTestCaseResult.Saved(guardado)
     }
 

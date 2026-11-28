@@ -8,10 +8,13 @@ No ejecuta ni valida código. Para eso le pide al servicio del lenguaje que corr
 
 - Los datos del snippet: nombre, descripción, lenguaje, versión y dueño.
 - El estado de linteo de cada snippet: si cumple las reglas de linteo de su dueño. Solo el estado, no las violaciones.
-- Los tests de cada snippet: nombre, entradas y salidas esperadas.
+- Los tests de cada snippet: nombre, entradas y salidas esperadas, y **cómo salió cada uno la última vez** que corrió.
+- Los **trabajos en segundo plano** de cada snippet: si quedan tests por correr o linteo por hacer, en qué estado están y cuántas veces se intentaron.
 - Las reglas de formateo y de linteo que eligió cada usuario: si están activas y su valor. Solo las que tocó: las demás salen con el default de PrintScript.
 
-Lo que **no** guarda: el contenido del snippet (está en el asset service), quién tiene acceso a qué (está en Permisos) y el resultado de correr un test, que se calcula y se devuelve en el momento.
+De los resultados de tests guarda **el último, no un historial**: es lo que la UI muestra al lado de cada test.
+
+Lo que **no** guarda: el contenido del snippet (está en el asset service) ni quién tiene acceso a qué (está en Permisos).
 ## Stack
 
 | | |
@@ -255,7 +258,8 @@ Un test case es un nombre, las entradas que se le van a dar y las salidas que se
 - **Un test que falla no es un trabajo que falla.** Si el snippet imprimió otra cosa, eso es un resultado: se guarda y no se reintenta. Si lo que falla es PrintScript, no hay resultado y el trabajo queda para reintentar. Sin esa distinción, un test que legítimamente falla se reintentaría para siempre.
 - **Cada test se guarda al terminar**, no todos juntos al final: si el trabajo se corta por la mitad, lo que ya corrió se ve.
 - **Después de 3 intentos** (`SNIPPETS_TEST_RUNS_MAX_ATTEMPTS`) el trabajo se da por perdido y no se reintenta más: un snippet que falla siempre no puede tapar a los demás.
-- **Lo que falta por hacer se sabe de la base, no de Redis.** La librería de la cátedra confirma cada mensaje al entregarlo (`receiveAutoAck`), así que un consumidor que se cae no lo recupera: el estado del trabajo vive en la tabla `snippet_test_run`.
+- **Lo que falta por hacer se sabe de la base, no de Redis.** La librería de la cátedra confirma cada mensaje al entregarlo (`receiveAutoAck`), así que un consumidor que se cae no lo recupera. El estado de cada trabajo vive en la tabla `snippet_job`, que es la misma para correr los tests y para el re-linteo.
+- **Un trabajo que queda colgado se vuelve a encolar solo.** Un barrido cada minuto busca los que nadie tomó y los que alguien tomó y abandonó —un `started_at` más viejo que `SNIPPETS_JOBS_LEASE`, 5 minutos por defecto, es un consumidor que se murió y no uno trabajando— y los publica de nuevo. Volver a encolar algo que sí se estaba haciendo es inofensivo: el resultado se sobreescribe, así que el lease puede errar del lado de esperar.
 - **Editar un test borra su resultado**: el guardado era de un test que esperaba otra cosa.
 
 `result` es **cómo salió la última corrida en segundo plano**, o `null` si nunca corrió. No lo escribe `/tests/run`: ese endpoint corre lo que le mandan, que puede ser un test que ni está guardado. `pending` es del snippet y no del test, porque el trabajo es por snippet: mientras esté en `true`, lo que diga `result` puede quedar viejo en cualquier momento.
@@ -353,6 +357,8 @@ Los `PUT` reemplazan las reglas de ese tipo con la lista que mandó la UI. El bo
 - **El reemplazo es total.** Una regla guardada que no viene en la lista deja de estar guardada y vuelve a su default. Así funciona la UI, que manda siempre la lista entera. Se aceptan más campos (`name`, `since`), y se ignoran.
 - **Deshabilitar no pierde el valor.** `isActive` y `value` se guardan por separado: una regla con `"isActive": false, "value": 2` vuelve a salir con `2`.
 - **Valida PrintScript, no Snippets.** Antes de guardar se manda cada regla a su `POST /rules/{kind}/validate`, con el `value` como valor o, si es `null`, con `isActive`, que es lo que espera un flag. Si alguna no existe o su valor no sirve, no se guarda nada.
+- **El `PUT /rules/lint` vuelve a lintear todos tus snippets, en segundo plano** (US 15), y contesta sin esperarlo. Los snippets quedan en `pending` —el `compliance` del listado— y un consumidor los relintea de a uno. Es **un mensaje por snippet**: así cada uno avanza, falla y se reintenta por su cuenta, y el que falla siempre no frena a los demás. El `PUT /rules/format` todavía no dispara nada.
+- **Si el linteo de un snippet se da por perdido, su `compliance` queda en `failed`**, no en `pending`. Pasa después de 3 intentos con PrintScript sin contestar, y es importante que se vea: el estado del trabajo es interno, así que sin esto el snippet se quedaría en `pending` para siempre, como si todavía fuera a pasar algo.
 - Status:
   - `200` con la lista resultante, con la misma forma que el `GET`.
   - `400` si una regla no existe, si su valor no sirve o si un id viene repetido. La propiedad `rule` dice cuál:

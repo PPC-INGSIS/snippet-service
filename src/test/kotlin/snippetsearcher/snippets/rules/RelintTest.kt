@@ -1,0 +1,144 @@
+package snippetsearcher.snippets.rules
+
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.test.context.TestPropertySource
+import snippetsearcher.snippets.TestcontainersConfiguration
+import snippetsearcher.snippets.asset.FakeAssetConfiguration
+import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobStatus
+import snippetsearcher.snippets.jobs.SnippetJobId
+import snippetsearcher.snippets.jobs.SnippetJobRepository
+import snippetsearcher.snippets.language.LintResult
+import snippetsearcher.snippets.language.RuleDefinition
+import snippetsearcher.snippets.language.RuleKind
+import snippetsearcher.snippets.language.RulesResult
+import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
+import snippetsearcher.snippets.printscript.FakePrintScriptClient
+import snippetsearcher.snippets.printscript.FakePrintScriptConfiguration
+import snippetsearcher.snippets.snippet.CreateSnippetResult
+import snippetsearcher.snippets.snippet.LintStatus
+import snippetsearcher.snippets.snippet.NewSnippet
+import snippetsearcher.snippets.snippet.SnippetRepository
+import snippetsearcher.snippets.snippet.SnippetService
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Cambiar una regla de linteo vuelve a lintear los snippets del usuario, en segundo plano (US 15).
+ *
+ * Va por la cola de verdad —el Redis del Testcontainer, el productor y el consumidor— porque lo que se
+ * prueba es justamente que el cambio de regla deje trabajo encolado y que alguien lo haga.
+ *
+ * Stream y grupo propios, los dos: cada contexto de Spring registra sus consumidores en el grupo, y en
+ * un grupo de Redis cada mensaje le llega a uno solo, así que sin esto el consumidor de otro contexto
+ * se lleva el trabajo y este test espera un resultado que corrió en otro lado.
+ */
+@Import(
+    TestcontainersConfiguration::class,
+    FakePrintScriptConfiguration::class,
+    FakeAssetConfiguration::class,
+    FakePermissionsConfiguration::class,
+)
+@SpringBootTest
+@TestPropertySource(
+    properties = [
+        "snippets.lint-runs.stream=snippets.lint-runs.relint",
+        "snippets.lint-runs.group=snippets-relint",
+        "snippets.test-runs.stream=snippets.test-runs.relint",
+        "snippets.test-runs.group=snippets-relint",
+    ],
+)
+class RelintTest(
+    @Autowired private val snippets: SnippetService,
+    @Autowired private val repository: SnippetRepository,
+    @Autowired private val rules: RuleService,
+    @Autowired private val jobs: SnippetJobRepository,
+    @Autowired private val printScript: FakePrintScriptClient,
+) {
+    @BeforeEach
+    fun cargarElFake() {
+        printScript.rulesResult = RulesResult.Found(listOf(RuleDefinition(REGLA, "Punto y coma", "1.0", true)))
+        printScript.lintResult = LintResult.Linted(emptyList())
+    }
+
+    @Test
+    fun `cambiar una regla de linteo deja los snippets del usuario pendientes y los relintea`() {
+        val uno = guardarSnippet()
+        val otro = guardarSnippet()
+
+        rules.replace(DUENO, RuleKind.LINT, listOf(UserRuleData(REGLA, active = true, value = null)))
+
+        // Cada snippet es un mensaje, así que cada uno avanza por su cuenta
+        esperar { trabajo(uno)?.status == JobStatus.FINISHED && trabajo(otro)?.status == JobStatus.FINISHED }
+        assertEquals(LintStatus.COMPLIANT, estado(uno))
+        assertEquals(LintStatus.COMPLIANT, estado(otro))
+    }
+
+    @Test
+    fun `los snippets quedan pendientes antes de que el linteo corra`() {
+        val id = guardarSnippet()
+        // Que no termine: así se puede mirar el estado intermedio sin depender del timing
+        printScript.lintResult = LintResult.Failed("PrintScript no respondió")
+
+        rules.replace(DUENO, RuleKind.LINT, listOf(UserRuleData(REGLA, active = true, value = null)))
+
+        // Es lo que la UI muestra mientras el linteo corre: "which are still pending" de la US
+        assertEquals(LintStatus.PENDING, estado(id))
+    }
+
+    @Test
+    fun `cambiar una regla de formateo no encola nada`() {
+        val id = guardarSnippet()
+        printScript.rulesResult = RulesResult.Found(listOf(RuleDefinition(REGLA_FORMATO, "Espacios", "1.0", true)))
+
+        rules.replace(DUENO, RuleKind.FORMAT, listOf(UserRuleData(REGLA_FORMATO, active = true, value = null)))
+
+        // El formateo automático es #37: hoy no hay nada que hacer en segundo plano con sus reglas
+        assertNull(trabajo(id), "se encoló un re-linteo por una regla de formateo")
+    }
+
+    @Test
+    fun `un snippet de otro usuario no se toca`() {
+        val mio = guardarSnippet()
+        val ajeno = guardarSnippet(dueno = OTRO)
+
+        rules.replace(DUENO, RuleKind.LINT, listOf(UserRuleData(REGLA, active = true, value = null)))
+
+        esperar { trabajo(mio)?.status == JobStatus.FINISHED }
+        assertNull(trabajo(ajeno), "se encoló el re-linteo de un snippet de otro usuario")
+    }
+
+    private fun guardarSnippet(dueno: String = DUENO): UUID {
+        val creado = snippets.create(dueno, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", "println(1);"))
+        return assertIs<CreateSnippetResult.Created>(creado).snippet.id
+    }
+
+    private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)
+
+    private fun estado(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintStatus
+
+    // El linteo corre en otro thread: se espera a que la condición se cumpla, con tope
+    private fun esperar(condicion: () -> Boolean) {
+        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < limite) {
+            if (condicion()) return
+            Thread.sleep(50)
+        }
+        assertTrue(condicion(), "el re-linteo no terminó en 10 s")
+    }
+
+    private companion object {
+        const val DUENO = "auth0|ana"
+        const val OTRO = "auth0|beto"
+        const val REGLA = "mandatory-single-space-separation"
+        const val REGLA_FORMATO = "space-before-colon"
+    }
+}

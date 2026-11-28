@@ -7,11 +7,13 @@ import snippetsearcher.snippets.language.RuleDefinition
 import snippetsearcher.snippets.language.RuleKind
 import snippetsearcher.snippets.language.RulesResult
 import snippetsearcher.snippets.language.RulesValidationResult
+import snippetsearcher.snippets.snippet.RelintQueue
 
 @Service
 class RuleService(
     private val catalog: LanguageCatalog,
     private val savedRules: SavedRuleRepository,
+    private val relints: RelintQueue,
 ) {
     fun rules(
         ownerId: String,
@@ -42,6 +44,18 @@ class RuleService(
 
         val saved = rules.map { SavedRule(SavedRuleId(ownerId, language.name, kind, it.id), it.active, it.value) }
         savedRules.replace(ownerId, language.name, kind, saved)
+
+        /*
+         * Cambiar una regla de linteo cambia la validez de todos los snippets del usuario, asi que se
+         * vuelven a lintear en segundo plano (US 15) y este pedido contesta sin esperarlos.
+         *
+         * Despues de guardar, nunca antes: si se encolara primero y el guardado fallara, el linteo
+         * correria con las reglas viejas y dejaria a los snippets marcados pendientes por nada.
+         *
+         * Las de formateo no disparan nada todavia: eso es #37.
+         */
+        if (kind == RuleKind.LINT) relints.relintAll(ownerId)
+
         return ReplaceRulesResult.Replaced(merge(definitions, saved))
     }
 

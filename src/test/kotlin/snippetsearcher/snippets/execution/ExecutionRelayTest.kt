@@ -64,6 +64,8 @@ import kotlin.test.assertTrue
         // test que los está esperando, y ese test falla sin que nadie toque Redis.
         "snippets.test-runs.stream=snippets.test-runs.relay",
         "snippets.test-runs.group=snippets-relay",
+        "snippets.lint-runs.stream=snippets.lint-runs.relay",
+        "snippets.lint-runs.group=snippets-relay",
     ],
 )
 class ExecutionRelayTest(
