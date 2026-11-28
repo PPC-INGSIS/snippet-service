@@ -19,6 +19,7 @@ import java.util.UUID
 @Service
 class JobLedger(
     private val jobs: SnippetJobRepository,
+    private val gaveUp: JobGaveUp,
     transactionManager: PlatformTransactionManager,
     @Value("\${snippets.jobs.max-attempts}") private val maxAttempts: Int,
     @Value("\${snippets.jobs.lease}") private val lease: Duration,
@@ -90,24 +91,30 @@ class JobLedger(
     fun requeue(
         snippetId: UUID,
         kind: JobKind,
-    ): Boolean =
-        transactions.execute {
-            val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null) ?: return@execute false
-            if (!job.status.pendiente) return@execute false
+    ): Boolean {
+        val agotado =
+            transactions.execute {
+                val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null) ?: return@execute null
+                if (!job.status.pendiente) return@execute null
 
-            if (job.attempts >= maxAttempts) {
-                job.status = JobStatus.FAILED
+                if (job.attempts >= maxAttempts) {
+                    job.status = JobStatus.FAILED
+                    job.startedAt = null
+                    job.updatedAt = clock.instant()
+                    return@execute true
+                }
+
+                job.status = JobStatus.QUEUED
                 job.startedAt = null
                 job.updatedAt = clock.instant()
-                log.warn("Se agotaron los {} intentos del trabajo {} del snippet {}", maxAttempts, kind, snippetId)
-                return@execute false
+                false
             }
 
-            job.status = JobStatus.QUEUED
-            job.startedAt = null
-            job.updatedAt = clock.instant()
-            true
-        }
+        // null: no hay trabajo que reencolar. true: se agotó acá mismo, y hay que avisarlo
+        if (agotado == null) return false
+        if (agotado) return seRindio(snippetId, kind)
+        return true
+    }
 
     /** Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer. */
     fun take(
@@ -176,16 +183,28 @@ class JobLedger(
         if (agotado == null) {
             log.info("El trabajo {} del snippet {} no se pudo hacer, y ya hay otro encolado", kind, snippetId)
         } else if (agotado) {
-            log.warn(
-                "Se agotaron los {} intentos del trabajo {} del snippet {}: {}",
-                maxAttempts,
-                kind,
-                snippetId,
-                motivo,
-            )
+            log.warn("No se pudo hacer el trabajo {} del snippet {}: {}", kind, snippetId, motivo)
+            seRindio(snippetId, kind)
         } else {
             log.info("Quedó para reintentar el trabajo {} del snippet {}: {}", kind, snippetId, motivo)
         }
+    }
+
+    /**
+     * El trabajo se dio por perdido: queda en el log y se avisa.
+     *
+     * El aviso va **después** de que la transacción cerró, no adentro: lo que haga el que escucha es
+     * otra escritura, y si fallara no tiene que arrastrarse el FAILED del trabajo.
+     *
+     * Devuelve false para que `requeue` lo use directo: un trabajo agotado no se publica.
+     */
+    private fun seRindio(
+        snippetId: UUID,
+        kind: JobKind,
+    ): Boolean {
+        log.warn("Se agotaron los {} intentos del trabajo {} del snippet {}", maxAttempts, kind, snippetId)
+        gaveUp.gaveUp(snippetId, kind)
+        return false
     }
 
     /** Si hay trabajo de este tipo sin terminar para el snippet. */

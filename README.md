@@ -358,6 +358,7 @@ Los `PUT` reemplazan las reglas de ese tipo con la lista que mandó la UI. El bo
 - **Deshabilitar no pierde el valor.** `isActive` y `value` se guardan por separado: una regla con `"isActive": false, "value": 2` vuelve a salir con `2`.
 - **Valida PrintScript, no Snippets.** Antes de guardar se manda cada regla a su `POST /rules/{kind}/validate`, con el `value` como valor o, si es `null`, con `isActive`, que es lo que espera un flag. Si alguna no existe o su valor no sirve, no se guarda nada.
 - **El `PUT /rules/lint` vuelve a lintear todos tus snippets, en segundo plano** (US 15), y contesta sin esperarlo. Los snippets quedan en `pending` —el `compliance` del listado— y un consumidor los relintea de a uno. Es **un mensaje por snippet**: así cada uno avanza, falla y se reintenta por su cuenta, y el que falla siempre no frena a los demás. El `PUT /rules/format` todavía no dispara nada.
+- **Si el linteo de un snippet se da por perdido, su `compliance` queda en `failed`**, no en `pending`. Pasa después de 3 intentos con PrintScript sin contestar, y es importante que se vea: el estado del trabajo es interno, así que sin esto el snippet se quedaría en `pending` para siempre, como si todavía fuera a pasar algo.
 - Status:
   - `200` con la lista resultante, con la misma forma que el `GET`.
   - `400` si una regla no existe, si su valor no sirve o si un id viene repetido. La propiedad `rule` dice cuál:

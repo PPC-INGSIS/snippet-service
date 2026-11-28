@@ -150,7 +150,23 @@ class LintJobTest(
         sweeper.sweep()
         job.run(id)
         assertEquals(JobStatus.FAILED, trabajo(id)?.status)
-        assertEquals(LintStatus.PENDING, estado(id))
+        // Y el snippet lo dice: sin esto quedaria en `pending` para siempre, que es lo unico que ve
+        // el usuario, como si todavia fuera a pasar algo
+        assertEquals(LintStatus.FAILED, estado(id))
+    }
+
+    @Test
+    fun `cuando el linteo se da por perdido el snippet queda failed, no pendiente`() {
+        val id = guardarSnippet()
+        printScript.lintResult = LintResult.Failed("PrintScript no responde nunca")
+        ledger.enqueue(id, JobKind.LINT)
+
+        // Se agota por el camino del propio trabajo (retryLater), sin pasar por el barrido
+        repeat(MAX_ATTEMPTS) { job.run(id) }
+
+        assertEquals(JobStatus.FAILED, trabajo(id)?.status)
+        // La tabla de trabajos es interna: FAILED en el snippet es lo que la UI muestra
+        assertEquals(LintStatus.FAILED, estado(id))
     }
 
     @Test
