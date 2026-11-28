@@ -3,6 +3,7 @@ package snippetsearcher.snippets.permissions
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
+import org.springframework.security.core.context.SecurityContextHolder
 import snippetsearcher.snippets.security.UserAccessToken
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -52,12 +53,23 @@ class FakePermissionsClient : PermissionsClient {
     // El token que tendría que viajar a Permisos en la última consulta de rol: el del usuario del hilo
     var lastRoleToken: String? = null
 
+    // Y los permisos de la autenticación del hilo en ese momento: los scopes, como en un pedido HTTP
+    var lastRoleAuthorities: Set<String> = emptySet()
+
     override fun roleOf(
         snippetId: UUID,
         userId: String,
     ): RoleResult {
         // Lo mismo que leería HttpPermissionsClient: sin usuario en el hilo, el de verdad no tiene qué mandar
         lastRoleToken = UserAccessToken().currentOrNull()
+        lastRoleAuthorities =
+            SecurityContextHolder
+                .getContext()
+                .authentication
+                ?.authorities
+                ?.mapNotNull { it.authority }
+                ?.toSet()
+                .orEmpty()
         failWith?.let { return RoleResult.Failed(it) }
 
         return accesos[snippetId]?.get(userId)?.let { RoleResult.Found(it) } ?: RoleResult.None
@@ -84,6 +96,7 @@ class FakePermissionsClient : PermissionsClient {
         accesos.clear()
         failWith = null
         lastRoleToken = null
+        lastRoleAuthorities = emptySet()
     }
 }
 

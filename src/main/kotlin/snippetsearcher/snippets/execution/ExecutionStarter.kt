@@ -4,6 +4,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter
 import org.springframework.stereotype.Service
 import snippetsearcher.snippets.snippet.FindSnippetResult
 import snippetsearcher.snippets.snippet.SnippetService
@@ -96,12 +97,19 @@ class ExecutionStarter(
      *
      * El `finally` es obligatorio: los hilos del WebSocket se reusan, y sin limpiar, la próxima conexión
      * que caiga en este hilo arrancaría con la identidad de este usuario.
+     *
+     * - Contexto nuevo y no `getContext().authentication = …`: según la estrategia del holder, el contexto
+     *   que ya existe podría ser compartido entre hilos. Es lo que recomienda Spring Security.
+     * - Con los scopes como authorities (`SCOPE_read:snippets`), con el mismo convertidor que usa Spring en
+     *   HTTP: un chequeo de authorities en el camino tiene que dar lo mismo por los dos lados.
      */
     private fun <T> asUser(
         jwt: Jwt,
         block: () -> T,
     ): T {
-        SecurityContextHolder.getContext().authentication = JwtAuthenticationToken(jwt)
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication = JwtAuthenticationToken(jwt, AUTHORITIES.convert(jwt).orEmpty())
+        SecurityContextHolder.setContext(context)
         try {
             return block()
         } finally {
@@ -118,6 +126,11 @@ class ExecutionStarter(
             is FindSnippetResult.AccessUnknown -> "No se pudo verificar el acceso al snippet"
             is FindSnippetResult.Found -> error("Found no es un motivo de rechazo")
         }
+
+    private companion object {
+        // Sin estado: se puede compartir entre hilos. Lee el claim scope y le pone el prefijo SCOPE_
+        val AUTHORITIES = JwtGrantedAuthoritiesConverter()
+    }
 }
 
 sealed interface StartResult {

@@ -201,6 +201,8 @@ class ExecutionRelayTest(
         esperarQueArranque()
         // No es el dueño, así que se le preguntó a Permisos, y con su token: sin él, Permisos lo rechaza (#98)
         assertEquals(TOKEN_DE_BETO, permissions.lastRoleToken)
+        // Con los scopes como permisos, igual que en HTTP: un chequeo de authorities da lo mismo por los dos lados
+        assertEquals(setOf("SCOPE_read:snippets", "SCOPE_write:snippets"), permissions.lastRoleAuthorities)
     }
 
     // Los hilos del WebSocket se reusan: si el usuario quedara en el contexto, la próxima conexión lo heredaría
