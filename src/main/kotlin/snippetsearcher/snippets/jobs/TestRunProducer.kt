@@ -7,7 +7,6 @@ import org.springframework.dao.DataAccessException
 import org.springframework.data.redis.core.RedisTemplate
 import org.springframework.stereotype.Component
 import org.springframework.transaction.TransactionException
-import snippetsearcher.snippets.testcase.TestRunLedger
 import snippetsearcher.snippets.testcase.TestRunQueue
 import java.util.UUID
 
@@ -29,14 +28,14 @@ import java.util.UUID
 class TestRunProducer(
     @Value("\${snippets.test-runs.stream}") stream: String,
     redis: RedisTemplate<String, String>,
-    private val ledger: TestRunLedger,
+    private val ledger: JobLedger,
 ) : RedisStreamProducer(stream, redis),
     TestRunQueue {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun enqueue(snippetId: UUID) {
         try {
-            ledger.enqueue(snippetId)
+            ledger.enqueue(snippetId, JobKind.TESTS)
         } catch (failure: DataAccessException) {
             return noSeEncolo(snippetId, failure)
         } catch (failure: TransactionException) {

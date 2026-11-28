@@ -8,6 +8,11 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.TestPropertySource
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
+import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
+import snippetsearcher.snippets.jobs.JobStatus
+import snippetsearcher.snippets.jobs.SnippetJobId
+import snippetsearcher.snippets.jobs.SnippetJobRepository
 import snippetsearcher.snippets.language.ValidationResult
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.ExecutionResult
@@ -49,20 +54,24 @@ import kotlin.test.assertTrue
     properties = [
         "snippets.test-runs.stream=snippets.test-runs.job",
         "snippets.test-runs.group=snippets-job",
+        "snippets.lint-runs.stream=snippets.lint-runs.job",
+        "snippets.lint-runs.group=snippets-job",
     ],
 )
 class TestRunJobTest(
     @Autowired private val snippets: SnippetService,
     @Autowired private val testCases: TestCaseRepository,
-    @Autowired private val runs: SnippetTestRunRepository,
+    @Autowired private val runs: SnippetJobRepository,
     @Autowired private val job: TestRunJob,
-    @Autowired private val ledger: TestRunLedger,
+    @Autowired private val ledger: JobLedger,
     @Autowired private val printScript: FakePrintScriptClient,
 ) {
-    // Como campo y no en el constructor: lo usa un solo test y el constructor ya está en el límite de
-    // parámetros de detekt
+    // Como campos y no en el constructor: el constructor ya está en el límite de parámetros de detekt
     @Autowired
     private lateinit var queue: TestRunQueue
+
+    @Autowired
+    private lateinit var resultados: TestCaseResultStore
 
     @BeforeEach
     fun cargarLosFakes() {
@@ -80,7 +89,7 @@ class TestRunJobTest(
 
         assertIs<UpdateSnippetResult.Updated>(resultado, "no se actualizó el snippet")
         // Corre en otro thread: el update no lo espera, que es justamente el punto de la US
-        esperar { runs.findById(id).orElse(null)?.status == TestRunStatus.FINISHED }
+        esperar { runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null)?.status == JobStatus.FINISHED }
 
         assertTrue(resultadoDe(quePasa).passed, "el test que coincide tendría que pasar")
         // Y el que falla no frenó al otro: los dos tienen resultado
@@ -97,7 +106,10 @@ class TestRunJobTest(
         val resultado = snippets.update(DUENO, id, cambios("println(1);", version = "9.9"))
 
         assertIs<UpdateSnippetResult.Rejected>(resultado, "el update tendría que haber sido rechazado")
-        assertNull(runs.findById(id).orElse(null), "se encoló un trabajo para un cambio que no quedó")
+        assertNull(
+            runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null),
+            "se encoló un trabajo para un cambio que no quedó",
+        )
     }
 
     @Test
@@ -106,15 +118,15 @@ class TestRunJobTest(
         val test = guardarTest(id, "un test", espera = listOf("1"))
         printScript.executionResult = ExecutionResult.Failed("PrintScript no respondió")
 
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         job.run(id)
 
-        val run = assertNotNull(runs.findById(id).orElse(null))
-        assertEquals(TestRunStatus.QUEUED, run.status, "tendría que quedar encolado de nuevo")
+        val run = assertNotNull(runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null))
+        assertEquals(JobStatus.QUEUED, run.status, "tendría que quedar encolado de nuevo")
         assertEquals(1, run.attempts, "tendría que contar el intento")
         assertNull(run.startedAt, "un trabajo que no está corriendo no tiene lease")
         // Un trabajo que falla no deja un test "fallido": no se corrió nada
-        assertNull(ledger.resultsOf(listOf(test))[test], "guardó el resultado de un test que no corrió")
+        assertNull(resultados.of(listOf(test))[test], "guardó el resultado de un test que no corrió")
     }
 
     @Test
@@ -123,18 +135,18 @@ class TestRunJobTest(
         guardarTest(id, "un test", espera = listOf("1"))
         printScript.executionResult = ExecutionResult.Failed("PrintScript no respondió")
 
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         repeat(MAX_ATTEMPTS) { job.run(id) }
 
-        assertEquals(TestRunStatus.FAILED, runs.findById(id).orElse(null)?.status)
+        assertEquals(JobStatus.FAILED, runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null)?.status)
 
         // Y un mensaje que llegue después no lo vuelve a intentar: un snippet que falla siempre no
         // puede quedarse reintentando para siempre ni tapar a los demás
         printScript.executionResult = ExecutionResult.Ran(listOf("1"), null)
         job.run(id)
 
-        val run = assertNotNull(runs.findById(id).orElse(null))
-        assertEquals(TestRunStatus.FAILED, run.status)
+        val run = assertNotNull(runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null))
+        assertEquals(JobStatus.FAILED, run.status)
         assertEquals(MAX_ATTEMPTS, run.attempts)
     }
 
@@ -145,10 +157,10 @@ class TestRunJobTest(
         // Rechazado, no caído: el código no se puede ejecutar así como está y reintentar da lo mismo
         printScript.executionResult = ExecutionResult.Rejected("el código es demasiado grande")
 
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         job.run(id)
 
-        assertEquals(TestRunStatus.FINISHED, runs.findById(id).orElse(null)?.status)
+        assertEquals(JobStatus.FINISHED, runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null)?.status)
         val resultado = resultadoDe(test)
         assertFalse(resultado.passed)
         assertEquals("el código es demasiado grande", resultado.error, "sin el motivo nadie sabe qué pasó")
@@ -157,41 +169,41 @@ class TestRunJobTest(
     @Test
     fun `un snippet borrado antes de que llegue el mensaje no rompe nada`() {
         val id = guardarSnippet()
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         snippets.delete(DUENO, id)
 
         job.run(id)
 
         // La fila del trabajo se fue con el snippet por la FK
-        assertNull(runs.findById(id).orElse(null))
+        assertNull(runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null))
     }
 
     @Test
     fun `terminar no pisa un trabajo que se encolo mientras este corria`() {
         val id = guardarSnippet()
-        ledger.enqueue(id)
-        ledger.take(id)
+        ledger.enqueue(id, JobKind.TESTS)
+        ledger.take(id, JobKind.TESTS)
         // Otro update del snippet mientras el trabajo anterior sigue corriendo
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
 
-        ledger.finish(id)
+        ledger.finish(id, JobKind.TESTS)
 
         // Si quedara FINISHED, los tests del contenido nuevo no corren nunca: el barrido de #36 busca
         // QUEUED y RUNNING, y `pending` diría false con los resultados del contenido viejo
-        assertEquals(TestRunStatus.QUEUED, runs.findById(id).orElse(null)?.status)
+        assertEquals(JobStatus.QUEUED, runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null)?.status)
     }
 
     @Test
     fun `dejar para reintentar tampoco pisa un trabajo que se encolo en el medio`() {
         val id = guardarSnippet()
-        ledger.enqueue(id)
-        ledger.take(id)
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
+        ledger.take(id, JobKind.TESTS)
+        ledger.enqueue(id, JobKind.TESTS)
 
-        ledger.retryLater(id, "PrintScript no respondió")
+        ledger.retryLater(id, JobKind.TESTS, "PrintScript no respondió")
 
-        val run = assertNotNull(runs.findById(id).orElse(null))
-        assertEquals(TestRunStatus.QUEUED, run.status)
+        val run = assertNotNull(runs.findById(SnippetJobId(id, JobKind.TESTS)).orElse(null))
+        assertEquals(JobStatus.QUEUED, run.status)
         // Y no le cuenta el intento al trabajo nuevo, que todavía no corrió
         assertEquals(0, run.attempts)
     }
@@ -219,7 +231,7 @@ class TestRunJobTest(
             .id
 
     private fun resultadoDe(testCaseId: UUID): TestCaseResult =
-        assertNotNull(ledger.resultsOf(listOf(testCaseId))[testCaseId], "no quedó el resultado del test")
+        assertNotNull(resultados.of(listOf(testCaseId))[testCaseId], "no quedó el resultado del test")
 
     private fun cambios(
         contenido: String,

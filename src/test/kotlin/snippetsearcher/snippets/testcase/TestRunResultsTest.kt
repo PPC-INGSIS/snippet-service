@@ -16,6 +16,8 @@ import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.put
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
+import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.ExecutionResult
 import snippetsearcher.snippets.printscript.FakePrintScriptClient
@@ -48,16 +50,22 @@ import kotlin.test.assertNull
     properties = [
         "snippets.test-runs.stream=snippets.test-runs.job",
         "snippets.test-runs.group=snippets-job",
+        "snippets.lint-runs.stream=snippets.lint-runs.job",
+        "snippets.lint-runs.group=snippets-job",
     ],
 )
 class TestRunResultsTest(
     @Autowired private val snippets: SnippetService,
     @Autowired private val testCases: TestCaseRepository,
     @Autowired private val job: TestRunJob,
-    @Autowired private val ledger: TestRunLedger,
+    @Autowired private val ledger: JobLedger,
     @Autowired private val printScript: FakePrintScriptClient,
     @Autowired private val mockMvc: MockMvc,
 ) {
+    // Como campo y no en el constructor: el constructor ya está en el límite de parámetros de detekt
+    @Autowired
+    private lateinit var resultados: TestCaseResultStore
+
     // El fake lo comparten las dos clases de tests (mismo contexto de Spring): sin cargarlo acá, lo
     // que imprime el snippet depende de qué test corrió antes
     @BeforeEach
@@ -69,7 +77,7 @@ class TestRunResultsTest(
     fun `el listado de tests muestra el ultimo resultado y si esta pendiente`() {
         val id = guardarSnippet()
         guardarTest(id, espera = emptyList())
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         job.run(id)
 
         val cuerpo = listar(id)
@@ -78,7 +86,7 @@ class TestRunResultsTest(
         assertEquals(false, JsonPath.read(cuerpo, "$[0].pending"), "el trabajo terminó: no está pendiente")
 
         // Encolado de nuevo: lo que dice result puede quedar viejo en cualquier momento
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         assertEquals(true, JsonPath.read(listar(id), "$[0].pending"), "un trabajo encolado está pendiente")
     }
 
@@ -97,14 +105,14 @@ class TestRunResultsTest(
     fun `editar un test olvida su resultado`() {
         val id = guardarSnippet()
         val test = guardarTest(id, espera = emptyList())
-        ledger.enqueue(id)
+        ledger.enqueue(id, JobKind.TESTS)
         job.run(id)
         assertEquals(true, JsonPath.read(listar(id), "$[0].result.passed"))
 
         editar(id, test, """{"name":"un test","input":[],"output":["otra cosa"]}""")
 
         // El resultado guardado era de un test que esperaba otra cosa: mostrar "pasó" sería mentir
-        assertNull(ledger.resultsOf(listOf(test))[test])
+        assertNull(resultados.of(listOf(test))[test])
         assertNull(JsonPath.read<Any?>(listar(id), "$[0].result"))
     }
 

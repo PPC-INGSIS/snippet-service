@@ -2,6 +2,8 @@ package snippetsearcher.snippets.testcase
 
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.snippet.FindSnippetResult
 import snippetsearcher.snippets.snippet.SnippetService
 import java.util.UUID
@@ -36,7 +38,8 @@ class TestRunJob(
     private val runner: TestRunService,
     private val owners: TestRunSnippetOwner,
     private val snippets: SnippetService,
-    private val ledger: TestRunLedger,
+    private val ledger: JobLedger,
+    private val resultados: TestCaseResultStore,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -54,15 +57,15 @@ class TestRunJob(
             return
         }
 
-        if (!ledger.take(snippetId)) return
+        if (!ledger.take(snippetId, JobKind.TESTS)) return
 
         when (val found = snippets.find(ownerId, snippetId)) {
             is FindSnippetResult.Found -> correrTodos(snippetId, found)
             // No hay con qué correr nada, y no es culpa de ningún test en particular
-            FindSnippetResult.NotFound -> ledger.retryLater(snippetId, "el snippet dejó de estar accesible")
-            FindSnippetResult.ContentMissing -> ledger.retryLater(snippetId, "falta el contenido del snippet")
-            is FindSnippetResult.ContentUnavailable -> ledger.retryLater(snippetId, found.message)
-            is FindSnippetResult.AccessUnknown -> ledger.retryLater(snippetId, found.message)
+            FindSnippetResult.NotFound -> reintentar(snippetId, "el snippet dejó de estar accesible")
+            FindSnippetResult.ContentMissing -> reintentar(snippetId, "falta el contenido del snippet")
+            is FindSnippetResult.ContentUnavailable -> reintentar(snippetId, found.message)
+            is FindSnippetResult.AccessUnknown -> reintentar(snippetId, found.message)
         }
     }
 
@@ -75,12 +78,17 @@ class TestRunJob(
         val fallaDeAfuera = tests.firstNotNullOfOrNull { correr(found, it) }
 
         if (fallaDeAfuera == null) {
-            ledger.finish(snippetId)
+            ledger.finish(snippetId, JobKind.TESTS)
             log.info("Corrieron {} test(s) del snippet {}", tests.size, snippetId)
         } else {
-            ledger.retryLater(snippetId, fallaDeAfuera)
+            reintentar(snippetId, fallaDeAfuera)
         }
     }
+
+    private fun reintentar(
+        snippetId: UUID,
+        motivo: String,
+    ) = ledger.retryLater(snippetId, JobKind.TESTS, motivo)
 
     /**
      * Corre un test y guarda su resultado. Devuelve el motivo si **el trabajo** no se pudo hacer.
@@ -93,14 +101,14 @@ class TestRunJob(
     ): String? =
         when (val resultado = runner.run(found, TestRun(test.inputs, test.outputs))) {
             is RunTestResult.Ran -> {
-                ledger.save(test.id, resultado.passed, resultado.outputs, resultado.error)
+                resultados.save(test.id, resultado.passed, resultado.outputs, resultado.error)
                 null
             }
             // El snippet no se puede correr así como está (la versión no existe, el código es muy
             // grande): reintentar da lo mismo y el usuario ya vio el error al guardar. Queda asentado
             // como test fallido, con el motivo, y el trabajo sigue con los demás
             is RunTestResult.Rejected -> {
-                ledger.save(test.id, passed = false, outputs = emptyList(), error = resultado.message)
+                resultados.save(test.id, passed = false, outputs = emptyList(), error = resultado.message)
                 null
             }
             // Estos tres no pueden pasar acá: el snippet ya se buscó y se encontró, y correr contra un

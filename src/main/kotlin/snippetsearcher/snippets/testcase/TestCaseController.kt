@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
 import java.time.Instant
 import java.util.UUID
 
@@ -21,7 +23,8 @@ import java.util.UUID
 class TestCaseController(
     private val service: TestCaseService,
     private val runner: TestRunService,
-    private val ledger: TestRunLedger,
+    private val jobs: JobLedger,
+    private val resultados: TestCaseResultStore,
 ) {
     @GetMapping
     fun list(
@@ -118,9 +121,9 @@ class TestCaseController(
         snippetId: UUID,
         tests: List<TestCase>,
     ): List<TestCaseResponse> {
-        val resultados = ledger.resultsOf(tests.map { it.id })
-        val pendiente = ledger.pending(snippetId)
-        return tests.map { it.toResponse(resultados[it.id], pendiente) }
+        val ultimos = resultados.of(tests.map { it.id })
+        val pendiente = jobs.pending(snippetId, JobKind.TESTS)
+        return tests.map { it.toResponse(ultimos[it.id], pendiente) }
     }
 
     @DeleteMapping("/{testCaseId}")
