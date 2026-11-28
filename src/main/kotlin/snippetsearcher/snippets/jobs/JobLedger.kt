@@ -19,7 +19,7 @@ import java.util.UUID
 @Service
 class JobLedger(
     private val jobs: SnippetJobRepository,
-    private val gaveUp: JobGaveUp,
+    private val gaveUp: List<JobGaveUp>,
     transactionManager: PlatformTransactionManager,
     @Value("\${snippets.jobs.max-attempts}") private val maxAttempts: Int,
     @Value("\${snippets.jobs.lease}") private val lease: Duration,
@@ -203,7 +203,9 @@ class JobLedger(
         kind: JobKind,
     ): Boolean {
         log.warn("Se agotaron los {} intentos del trabajo {} del snippet {}", maxAttempts, kind, snippetId)
-        gaveUp.gaveUp(snippetId, kind)
+        // A todos, y cada uno filtra por su kind: sumar un tipo de trabajo no toca el ledger, y con un
+        // solo JobGaveUp inyectado el segundo bean del tipo ya no dejaria arrancar a Spring
+        gaveUp.forEach { it.gaveUp(snippetId, kind) }
         return false
     }
 
