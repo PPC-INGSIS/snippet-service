@@ -42,8 +42,16 @@ class TestRunProducer(
             return noSeEncolo(snippetId, failure)
         }
 
-        // El mensaje es el id y nada más: el consumidor lee el snippet de la base, así que no puede
-        // trabajar sobre datos viejos que viajaron en el mensaje
+        publish(snippetId)
+    }
+
+    /**
+     * Solo publica el mensaje, sin tocar la fila del trabajo. Lo usa el barrido, que ya la dejó lista.
+     *
+     * El mensaje es el id y nada más: el consumidor lee el snippet de la base, así que no puede
+     * trabajar sobre datos viejos que viajaron en el mensaje.
+     */
+    fun publish(snippetId: UUID) {
         runCatching { emit<String>(snippetId.toString()) }
             .onFailure { log.warn("No se pudo publicar el trabajo de los tests del snippet {}", snippetId, it) }
     }

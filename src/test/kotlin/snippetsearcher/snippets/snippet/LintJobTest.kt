@@ -130,6 +130,30 @@ class LintJobTest(
     }
 
     @Test
+    fun `un trabajo que falla siempre se agota aunque lo reencole el barrido`() {
+        val id = guardarSnippet()
+        printScript.lintResult = LintResult.Failed("PrintScript no responde nunca")
+        ledger.enqueue(id, JobKind.LINT)
+
+        // Cada vuelta es un intento que falla, y entre vuelta y vuelta el barrido lo reencola. Si el
+        // barrido reiniciara los intentos, esto no terminaria nunca: se reintentaria cada lease para
+        // siempre, que es justo lo que max-attempts existe para evitar
+        repeat(MAX_ATTEMPTS + 1) {
+            job.run(id)
+            envejecerElLease(id)
+            sweeper.sweep()
+        }
+
+        assertEquals(JobStatus.FAILED, trabajo(id)?.status, "el trabajo tendria que haberse agotado")
+        // Y ya no se vuelve a intentar: el snippet queda pendiente, pero no gasta mas PrintScript
+        printScript.lintResult = LintResult.Linted(emptyList())
+        sweeper.sweep()
+        job.run(id)
+        assertEquals(JobStatus.FAILED, trabajo(id)?.status)
+        assertEquals(LintStatus.PENDING, estado(id))
+    }
+
+    @Test
     fun `el barrido no toca un trabajo que alguien esta haciendo`() {
         val id = guardarSnippet()
         // Tomado hace un instante: es alguien trabajando, no un consumidor muerto
@@ -154,6 +178,14 @@ class LintJobTest(
     // Más viejo que el lease de 5 minutos del default
     private fun haceRato(): Instant = Instant.now().minusSeconds(600)
 
+    // Deja el trabajo como si llevara rato esperando, para que el barrido lo vea
+    private fun envejecerElLease(snippetId: UUID) {
+        val trabajo = assertNotNull(trabajo(snippetId))
+        trabajo.updatedAt = haceRato()
+        trabajo.startedAt = trabajo.startedAt?.let { haceRato() }
+        jobs.save(trabajo)
+    }
+
     private fun esperar(condicion: () -> Boolean) {
         val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < limite) {
@@ -165,6 +197,9 @@ class LintJobTest(
 
     private companion object {
         const val DUENO = "auth0|ana"
+
+        // El default de snippets.jobs.max-attempts
+        const val MAX_ATTEMPTS = 3
         const val REGLA = "mandatory-single-space-separation"
     }
 }

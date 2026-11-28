@@ -49,6 +49,66 @@ class JobLedger(
         }
     }
 
+    /**
+     * Encola varios de una, en una sola transacción.
+     *
+     * Para el re-linteo de todos los snippets de un usuario, que corre dentro de su pedido: con una
+     * transacción por snippet, 200 snippets son 200 commits antes de poder contestarle.
+     */
+    fun enqueueAll(
+        snippetIds: List<UUID>,
+        kind: JobKind,
+    ) {
+        if (snippetIds.isEmpty()) return
+        transactions.executeWithoutResult {
+            snippetIds.forEach { snippetId ->
+                val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null)
+                if (job == null) {
+                    jobs.save(SnippetJob(SnippetJobId(snippetId, kind), JobStatus.QUEUED, 0, null, clock.instant()))
+                } else {
+                    job.status = JobStatus.QUEUED
+                    job.attempts = 0
+                    job.startedAt = null
+                    job.updatedAt = clock.instant()
+                }
+            }
+        }
+    }
+
+    /**
+     * Vuelve a poner en la cola un trabajo que quedó a medias, **sin tocar los intentos**.
+     *
+     * Es lo que usa el barrido, y por eso no es `enqueue`: encolar de nuevo reinicia los intentos
+     * porque un cambio del usuario trae datos nuevos, pero un reintento del barrido es el mismo
+     * trabajo otra vez. Con el reinicio, `max-attempts` nunca se alcanzaba y un snippet que falla
+     * siempre se reintentaba cada lease para siempre.
+     *
+     * Devuelve si hay que publicar el mensaje: false si el trabajo ya no existe, ya se hizo, o se
+     * agotó acá mismo. Lo último pasa cuando el consumidor se muere siempre antes de poder contar su
+     * intento: sin este chequeo, nadie lo daría por perdido nunca.
+     */
+    fun requeue(
+        snippetId: UUID,
+        kind: JobKind,
+    ): Boolean =
+        transactions.execute {
+            val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null) ?: return@execute false
+            if (!job.status.pendiente) return@execute false
+
+            if (job.attempts >= maxAttempts) {
+                job.status = JobStatus.FAILED
+                job.startedAt = null
+                job.updatedAt = clock.instant()
+                log.warn("Se agotaron los {} intentos del trabajo {} del snippet {}", maxAttempts, kind, snippetId)
+                return@execute false
+            }
+
+            job.status = JobStatus.QUEUED
+            job.startedAt = null
+            job.updatedAt = clock.instant()
+            true
+        }
+
     /** Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer. */
     fun take(
         snippetId: UUID,

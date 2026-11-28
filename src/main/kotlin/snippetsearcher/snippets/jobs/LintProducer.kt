@@ -40,33 +40,42 @@ class LintProducer(
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun relintAll(ownerId: String) {
-        val ids =
-            try {
-                snippets.markLintPending(ownerId, LintStatus.PENDING)
-                snippets.idsOf(ownerId)
-            } catch (failure: DataAccessException) {
-                return noSeEncolo(ownerId, failure)
-            } catch (failure: TransactionException) {
-                return noSeEncolo(ownerId, failure)
-            }
-
+        val ids = marcarPendientes(ownerId) ?: return
         if (ids.isEmpty()) return
-        log.info("Se encolo el re-linteo de {} snippet(s) de un usuario", ids.size)
-        ids.forEach { relint(it) }
+
+        log.info("Se encoló el re-linteo de {} snippet(s) de un usuario", ids.size)
+        ids.forEach { publish(it) }
     }
 
-    /** Encola el re-linteo de un solo snippet. Lo usa el barrido con lo que quedó a medias. */
-    fun relint(snippetId: UUID) {
+    /**
+     * Marca pendientes los snippets del usuario y asienta un trabajo por cada uno.
+     *
+     * Devuelve null si falló la base: el pedido del usuario no se rompe por esto. Las dos escrituras
+     * van juntas porque son el mismo paso —dejar el trabajo asentado— y las dos corren dentro del
+     * pedido: el `UPDATE` es masivo y las filas de los trabajos van en una sola transacción, porque
+     * con 200 snippets serían 200 commits antes de poder contestar.
+     */
+    private fun marcarPendientes(ownerId: String): List<UUID>? =
         try {
-            ledger.enqueue(snippetId, JobKind.LINT)
+            snippets.markLintPending(ownerId, LintStatus.PENDING)
+            val ids = snippets.idsOf(ownerId)
+            ledger.enqueueAll(ids, JobKind.LINT)
+            ids
         } catch (failure: DataAccessException) {
-            return noSeEncolo(snippetId, failure)
+            noSeEncolo(ownerId, failure)
+            null
         } catch (failure: TransactionException) {
-            return noSeEncolo(snippetId, failure)
+            noSeEncolo(ownerId, failure)
+            null
         }
 
-        // El mensaje es el id y nada más: el consumidor lee el snippet y las reglas de la base, así
-        // que no puede trabajar sobre datos viejos que viajaron en el mensaje
+    /**
+     * Solo publica el mensaje, sin tocar la fila del trabajo. Lo usa el barrido, que ya la dejó lista.
+     *
+     * El mensaje es el id y nada más: el consumidor lee el snippet y las reglas de la base, así que no
+     * puede trabajar sobre datos viejos que viajaron en el mensaje.
+     */
+    fun publish(snippetId: UUID) {
         runCatching { emit<String>(snippetId.toString()) }
             .onFailure { log.warn("No se pudo publicar el re-linteo del snippet {}", snippetId, it) }
     }

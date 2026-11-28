@@ -43,19 +43,28 @@ class JobSweeper(
             if (aMedias.isEmpty()) return@runCatching
 
             log.info("El barrido encontró {} trabajo(s) a medias", aMedias.size)
-            aMedias.forEach { encolar(it.id.snippetId, it.id.kind) }
+            aMedias.forEach { reencolar(it.id.snippetId, it.id.kind) }
         }.onFailure { log.error("Falló el barrido de trabajos a medias", it) }
     }
 
-    // El productor de cada tipo: encolar es escribir la fila y publicar el mensaje, lo mismo que la
-    // primera vez. No hay un camino especial para un reintento
-    private fun encolar(
+    /**
+     * Vuelve a poner el trabajo en la cola **sin reiniciar sus intentos**.
+     *
+     * No es `enqueue`: eso reinicia los intentos porque un cambio del usuario trae datos nuevos, y un
+     * reintento del barrido es el mismo trabajo otra vez. Con el reinicio, `max-attempts` no se
+     * alcanzaba nunca y un snippet que falla siempre volvía cada lease, para siempre.
+     *
+     * El ledger decide si todavía vale la pena: si se agotó, lo deja FAILED y acá no se publica nada.
+     */
+    private fun reencolar(
         snippetId: UUID,
         kind: JobKind,
     ) {
+        if (!ledger.requeue(snippetId, kind)) return
+
         when (kind) {
-            JobKind.TESTS -> tests.enqueue(snippetId)
-            JobKind.LINT -> lints.relint(snippetId)
+            JobKind.TESTS -> tests.publish(snippetId)
+            JobKind.LINT -> lints.publish(snippetId)
             // #37. Mientras no exista, un trabajo de formateo no se encola, así que nunca llega acá
             JobKind.FORMAT ->
                 log.warn("No hay quién encole un trabajo {}: el snippet {} queda a medias", kind, snippetId)
