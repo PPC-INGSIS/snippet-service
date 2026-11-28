@@ -3,8 +3,10 @@ package snippetsearcher.snippets.jobs
 import org.austral.ingsis.redis.RedisStreamProducer
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.dao.DataAccessException
 import org.springframework.data.redis.core.RedisTemplate
 import org.springframework.stereotype.Component
+import org.springframework.transaction.TransactionException
 import snippetsearcher.snippets.testcase.TestRunLedger
 import snippetsearcher.snippets.testcase.TestRunQueue
 import java.util.UUID
@@ -18,6 +20,10 @@ import java.util.UUID
  *
  * Si falla el publicar, el trabajo queda igual en QUEUED y lo levanta el barrido de #36: es
  * exactamente el mismo caso que un consumidor que se muere, así que no hay nada especial que hacer.
+ *
+ * **Nada de esto puede hacer fallar el update.** Se llama después del commit, con el snippet ya
+ * guardado: una excepción acá le daría un 500 al usuario por un cambio que sí quedó. Lo mismo que
+ * hace `SnippetLinter` al guardar el estado de linteo.
  */
 @Component
 class TestRunProducer(
@@ -29,10 +35,26 @@ class TestRunProducer(
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun enqueue(snippetId: UUID) {
-        ledger.enqueue(snippetId)
+        try {
+            ledger.enqueue(snippetId)
+        } catch (failure: DataAccessException) {
+            return noSeEncolo(snippetId, failure)
+        } catch (failure: TransactionException) {
+            return noSeEncolo(snippetId, failure)
+        }
+
         // El mensaje es el id y nada más: el consumidor lee el snippet de la base, así que no puede
         // trabajar sobre datos viejos que viajaron en el mensaje
         runCatching { emit<String>(snippetId.toString()) }
             .onFailure { log.warn("No se pudo publicar el trabajo de los tests del snippet {}", snippetId, it) }
+    }
+
+    // Sin la fila no hay trabajo, y ni el barrido de #36 lo va a encontrar: los tests de este cambio
+    // no corren hasta el próximo update. Queda en el log y el usuario igual ve su snippet guardado
+    private fun noSeEncolo(
+        snippetId: UUID,
+        failure: Exception,
+    ) {
+        log.error("No se pudo encolar el trabajo de los tests del snippet {}", snippetId, failure)
     }
 }

@@ -64,9 +64,21 @@ class TestRunLedger(
             true
         }
 
+    /**
+     * Da el trabajo por terminado, **salvo que mientras corría se haya encolado otro**.
+     *
+     * Si el estado ya no es RUNNING es porque hubo un `enqueue` en el medio —otro update del
+     * snippet— y esa fila es de un trabajo nuevo que todavía no corrió. Pisarla con FINISHED lo
+     * perdería: el barrido de #36 busca QUEUED y RUNNING, así que no lo volvería a encolar nunca, y
+     * `pending` diría false con los resultados del contenido viejo.
+     */
     fun finish(snippetId: UUID) {
         transactions.executeWithoutResult {
             val run = runs.findById(snippetId).orElse(null) ?: return@executeWithoutResult
+            if (run.status != TestRunStatus.RUNNING) {
+                log.info("Los tests del snippet {} corrieron, pero ya hay otro trabajo encolado", snippetId)
+                return@executeWithoutResult
+            }
             run.status = TestRunStatus.FINISHED
             run.startedAt = null
             run.updatedAt = clock.instant()
@@ -86,7 +98,9 @@ class TestRunLedger(
     ) {
         val agotado =
             transactions.execute {
-                val run = runs.findById(snippetId).orElse(null) ?: return@execute false
+                val run = runs.findById(snippetId).orElse(null) ?: return@execute null
+                // Igual que en finish: si ya no está RUNNING, la fila es de un trabajo nuevo
+                if (run.status != TestRunStatus.RUNNING) return@execute null
                 run.startedAt = null
                 run.updatedAt = clock.instant()
                 val agotado = run.attempts >= maxAttempts
@@ -94,7 +108,9 @@ class TestRunLedger(
                 agotado
             }
 
-        if (agotado) {
+        if (agotado == null) {
+            log.info("Los tests del snippet {} no se pudieron correr, y ya hay otro trabajo encolado", snippetId)
+        } else if (agotado) {
             log.warn("Se agotaron los {} intentos con los tests del snippet {}: {}", maxAttempts, snippetId, motivo)
         } else {
             log.info("Quedaron para reintentar los tests del snippet {}: {}", snippetId, motivo)

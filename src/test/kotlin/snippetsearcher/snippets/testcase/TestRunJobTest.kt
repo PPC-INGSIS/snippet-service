@@ -59,6 +59,11 @@ class TestRunJobTest(
     @Autowired private val ledger: TestRunLedger,
     @Autowired private val printScript: FakePrintScriptClient,
 ) {
+    // Como campo y no en el constructor: lo usa un solo test y el constructor ya está en el límite de
+    // parámetros de detekt
+    @Autowired
+    private lateinit var queue: TestRunQueue
+
     @BeforeEach
     fun cargarLosFakes() {
         printScript.result = ValidationResult.Checked(emptyList())
@@ -159,6 +164,44 @@ class TestRunJobTest(
 
         // La fila del trabajo se fue con el snippet por la FK
         assertNull(runs.findById(id).orElse(null))
+    }
+
+    @Test
+    fun `terminar no pisa un trabajo que se encolo mientras este corria`() {
+        val id = guardarSnippet()
+        ledger.enqueue(id)
+        ledger.take(id)
+        // Otro update del snippet mientras el trabajo anterior sigue corriendo
+        ledger.enqueue(id)
+
+        ledger.finish(id)
+
+        // Si quedara FINISHED, los tests del contenido nuevo no corren nunca: el barrido de #36 busca
+        // QUEUED y RUNNING, y `pending` diría false con los resultados del contenido viejo
+        assertEquals(TestRunStatus.QUEUED, runs.findById(id).orElse(null)?.status)
+    }
+
+    @Test
+    fun `dejar para reintentar tampoco pisa un trabajo que se encolo en el medio`() {
+        val id = guardarSnippet()
+        ledger.enqueue(id)
+        ledger.take(id)
+        ledger.enqueue(id)
+
+        ledger.retryLater(id, "PrintScript no respondió")
+
+        val run = assertNotNull(runs.findById(id).orElse(null))
+        assertEquals(TestRunStatus.QUEUED, run.status)
+        // Y no le cuenta el intento al trabajo nuevo, que todavía no corrió
+        assertEquals(0, run.attempts)
+    }
+
+    @Test
+    fun `si no se puede encolar el trabajo, el update no falla`() {
+        // Un snippet que no existe viola la FK de snippet_test_run: es la falla de base más fácil de
+        // provocar de verdad. El update ya commiteó cuando se encola, así que una excepción acá le
+        // daría al usuario un 500 por un cambio que sí quedó guardado
+        queue.enqueue(UUID.randomUUID())
     }
 
     private fun guardarSnippet(): UUID {
