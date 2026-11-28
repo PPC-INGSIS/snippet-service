@@ -2,6 +2,8 @@ package snippetsearcher.snippets.testcase
 
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import snippetsearcher.snippets.snippet.FindSnippetResult
+import snippetsearcher.snippets.snippet.SnippetService
 import java.util.UUID
 
 /**
@@ -20,6 +22,10 @@ import java.util.UUID
  * de la teórica, y es también por qué no hay una transacción que envuelva todo: duraría lo que duren N
  * ejecuciones en PrintScript.
  *
+ * **El snippet se busca una vez.** Es lo que trae el contenido, así que buscarlo por test serían N
+ * pedidos al asset service para el mismo snippet —el "what happens to Parser Service?" que la teórica
+ * marca en cada enfoque— y, si el snippet cambia en el medio, cada test correría contra otra cosa.
+ *
  * **Corre como el dueño del snippet.** No hay usuario en este hilo: el acceso lo resuelve la columna
  * de dueño, así que no hay que preguntarle nada a Permisos, que es lo único que necesitaría el token
  * de un usuario. A PrintScript se llega con el token propio de Snippets (#50).
@@ -29,6 +35,7 @@ class TestRunJob(
     private val testCases: TestCaseRepository,
     private val runner: TestRunService,
     private val owners: TestRunSnippetOwner,
+    private val snippets: SnippetService,
     private val ledger: TestRunLedger,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -49,9 +56,23 @@ class TestRunJob(
 
         if (!ledger.take(snippetId)) return
 
+        when (val found = snippets.find(ownerId, snippetId)) {
+            is FindSnippetResult.Found -> correrTodos(snippetId, found)
+            // No hay con qué correr nada, y no es culpa de ningún test en particular
+            FindSnippetResult.NotFound -> ledger.retryLater(snippetId, "el snippet dejó de estar accesible")
+            FindSnippetResult.ContentMissing -> ledger.retryLater(snippetId, "falta el contenido del snippet")
+            is FindSnippetResult.ContentUnavailable -> ledger.retryLater(snippetId, found.message)
+            is FindSnippetResult.AccessUnknown -> ledger.retryLater(snippetId, found.message)
+        }
+    }
+
+    private fun correrTodos(
+        snippetId: UUID,
+        found: FindSnippetResult.Found,
+    ) {
         val tests = testCases.findBySnippetIdOrderByCreatedAtAscIdAsc(snippetId)
         // Para en la primera falla de afuera: si PrintScript no está, los que siguen tampoco van a correr
-        val fallaDeAfuera = tests.firstNotNullOfOrNull { correr(ownerId, snippetId, it) }
+        val fallaDeAfuera = tests.firstNotNullOfOrNull { correr(found, it) }
 
         if (fallaDeAfuera == null) {
             ledger.finish(snippetId)
@@ -67,11 +88,10 @@ class TestRunJob(
      * Un test que no pasa devuelve null: el trabajo salió bien, el resultado es que el test falló.
      */
     private fun correr(
-        ownerId: String,
-        snippetId: UUID,
+        found: FindSnippetResult.Found,
         test: TestCase,
     ): String? =
-        when (val resultado = runner.run(ownerId, snippetId, TestRun(test.inputs, test.outputs))) {
+        when (val resultado = runner.run(found, TestRun(test.inputs, test.outputs))) {
             is RunTestResult.Ran -> {
                 ledger.save(test.id, resultado.passed, resultado.outputs, resultado.error)
                 null
@@ -83,6 +103,8 @@ class TestRunJob(
                 ledger.save(test.id, passed = false, outputs = emptyList(), error = resultado.message)
                 null
             }
+            // Estos tres no pueden pasar acá: el snippet ya se buscó y se encontró, y correr contra un
+            // snippet en mano solo falla por PrintScript. Se traducen igual, sin un else que los tape
             RunTestResult.SnippetNotFound -> "el snippet dejó de estar accesible"
             RunTestResult.ContentMissing -> "falta el contenido del snippet"
             is RunTestResult.Unavailable -> resultado.message
@@ -93,7 +115,7 @@ class TestRunJob(
  * De quién es un snippet, para correr sus tests sin un usuario en el pedido.
  *
  * Un puerto chico en vez de depender de `SnippetRepository` entero: el trabajo solo necesita el dueño,
- * y así este paquete no arrastra el de snippets.
+ * y así este paquete no arrastra el repositorio de snippets.
  */
 fun interface TestRunSnippetOwner {
     fun ownerOf(snippetId: UUID): String?
