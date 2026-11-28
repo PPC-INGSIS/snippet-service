@@ -1,6 +1,10 @@
 package snippetsearcher.snippets.execution
 
 import org.slf4j.LoggerFactory
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter
 import org.springframework.stereotype.Service
 import snippetsearcher.snippets.snippet.FindSnippetResult
 import snippetsearcher.snippets.snippet.SnippetService
@@ -34,9 +38,10 @@ class ExecutionStarter(
         onMessage: (String) -> Unit,
         onClose: () -> Unit,
     ): StartResult {
-        val userId = tokens.userOf(token) ?: return StartResult.Rejected("El token no es válido o no tiene el scope")
+        val verified = tokens.verify(token) ?: return StartResult.Rejected("El token no es válido o no tiene el scope")
+        val userId = verified.userId
 
-        val found = snippets.find(userId, snippetId)
+        val found = asUser(verified.jwt) { snippets.find(userId, snippetId) }
         if (found !is FindSnippetResult.Found) return StartResult.Rejected(motivoDe(found))
 
         // El lugar se toma acá, después de chequear el acceso y antes de abrir nada contra PrintScript:
@@ -83,6 +88,35 @@ class ExecutionStarter(
         }
     }
 
+    /**
+     * Corre [block] con el usuario en el SecurityContext del hilo, como si fuera un pedido HTTP.
+     *
+     * Los mensajes del WebSocket llegan fuera del filtro de Spring Security, así que nadie llenó el
+     * contexto. Sin esto, si el snippet no es suyo, la consulta a Permisos sale sin el token del usuario
+     * y falla (#98). Es lo que el filtro hace en cada pedido HTTP, hecho a mano donde no llega.
+     *
+     * El `finally` es obligatorio: los hilos del WebSocket se reusan, y sin limpiar, la próxima conexión
+     * que caiga en este hilo arrancaría con la identidad de este usuario.
+     *
+     * - Contexto nuevo y no `getContext().authentication = …`: según la estrategia del holder, el contexto
+     *   que ya existe podría ser compartido entre hilos. Es lo que recomienda Spring Security.
+     * - Con los scopes como authorities (`SCOPE_read:snippets`), con el mismo convertidor que usa Spring en
+     *   HTTP: un chequeo de authorities en el camino tiene que dar lo mismo por los dos lados.
+     */
+    private fun <T> asUser(
+        jwt: Jwt,
+        block: () -> T,
+    ): T {
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication = JwtAuthenticationToken(jwt, AUTHORITIES.convert(jwt).orEmpty())
+        SecurityContextHolder.setContext(context)
+        try {
+            return block()
+        } finally {
+            SecurityContextHolder.clearContext()
+        }
+    }
+
     private fun motivoDe(found: FindSnippetResult): String =
         when (found) {
             // No existe o no es tuyo: a propósito no se distingue, igual que en el GET
@@ -92,6 +126,11 @@ class ExecutionStarter(
             is FindSnippetResult.AccessUnknown -> "No se pudo verificar el acceso al snippet"
             is FindSnippetResult.Found -> error("Found no es un motivo de rechazo")
         }
+
+    private companion object {
+        // Sin estado: se puede compartir entre hilos. Lee el claim scope y le pone el prefijo SCOPE_
+        val AUTHORITIES = JwtGrantedAuthoritiesConverter()
+    }
 }
 
 sealed interface StartResult {
