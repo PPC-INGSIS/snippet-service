@@ -20,6 +20,24 @@ interface SnippetRepository :
     ): Snippet?
 
     // Solo esa columna: guardar la entidad entera pisaría lo que otro pedido le cambió mientras se linteaba
+
+    /**
+     * Marca todos los snippets de un usuario con un estado de linteo, en una sola sentencia.
+     *
+     * Masivo y no uno por uno porque es lo que corre dentro del pedido del usuario al cambiar una
+     * regla: con 200 snippets serían 200 updates antes de poder contestar.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE Snippet s SET s.lintStatus = :status WHERE s.ownerId = :ownerId")
+    fun markLintPending(
+        ownerId: String,
+        status: LintStatus,
+    ): Int
+
+    @Query("SELECT s.id FROM Snippet s WHERE s.ownerId = :ownerId")
+    fun idsOf(ownerId: String): List<UUID>
+
     @Modifying
     @Transactional
     @Query("UPDATE Snippet s SET s.lintStatus = :status WHERE s.id = :id")

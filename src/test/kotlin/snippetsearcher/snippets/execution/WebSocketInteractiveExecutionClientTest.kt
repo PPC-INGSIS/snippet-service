@@ -47,6 +47,8 @@ import kotlin.test.assertTrue
         // Stream y grupo propios: ver el comentario de ExecutionRelayTest
         "snippets.test-runs.stream=snippets.test-runs.cliente",
         "snippets.test-runs.group=snippets-cliente",
+        "snippets.lint-runs.stream=snippets.lint-runs.cliente",
+        "snippets.lint-runs.group=snippets-cliente",
     ],
 )
 class WebSocketInteractiveExecutionClientTest(

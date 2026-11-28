@@ -17,21 +17,27 @@ class SnippetLinter(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    // Nunca lanza: si no se puede lintear, el snippet queda PENDING y el pedido de quien llamó sale igual
+    /**
+     * Linteo el snippet y devuelve el estado que le dejó.
+     *
+     * Nunca lanza: si no se puede lintear, el snippet queda PENDING y el pedido de quien llamó sale
+     * igual. PENDING es, además, lo que le dice a un trabajo en segundo plano que no hubo resultado y
+     * que vale la pena reintentar (#36).
+     */
     fun lint(
         snippet: Snippet,
         content: String,
-    ) {
+    ): LintStatus =
         try {
             val status = statusOf(snippet, content)
             repository.updateLintStatus(snippet.id, status)
             snippet.lintStatus = status
+            status
         } catch (failure: DataAccessException) {
             databaseFailed(snippet, failure)
         } catch (failure: TransactionException) {
             databaseFailed(snippet, failure)
         }
-    }
 
     // FAILED no se arregla reintentando: el lenguaje no puede lintearlo así como está.
     // PENDING sí: el servicio del lenguaje falló y otro intento puede funcionar
@@ -62,8 +68,9 @@ class SnippetLinter(
     private fun databaseFailed(
         snippet: Snippet,
         failure: RuntimeException,
-    ) {
+    ): LintStatus {
         log.warn("Falló la base al lintear el snippet {}: queda pendiente", snippet.id, failure)
         snippet.lintStatus = LintStatus.PENDING
+        return LintStatus.PENDING
     }
 }
