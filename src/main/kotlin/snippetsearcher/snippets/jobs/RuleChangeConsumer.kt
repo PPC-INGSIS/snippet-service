@@ -34,9 +34,11 @@ class RuleChangeConsumer(
     redis: RedisTemplate<String, String>,
     private val snippets: SnippetRepository,
     private val events: RuleChangeEvents,
-    private val lints: LintProducer,
+    orders: List<JobOrders>,
 ) : RedisStreamConsumer<String>(stream, group, redis) {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    private val ordenes = orders.associateBy { it.kind }
 
     override fun options(): StreamReceiver.StreamReceiverOptions<String, ObjectRecord<String, String>> =
         StreamReceiver.StreamReceiverOptions
@@ -59,12 +61,11 @@ class RuleChangeConsumer(
         val ids = snippets.idsOf(event.ownerId)
         log.info("Se expandió un cambio de reglas {} en {} orden(es)", event.kind, ids.size)
 
-        when (event.kind) {
-            JobKind.LINT -> ids.forEach { lints.publish(it) }
-            // #37
-            JobKind.FORMAT -> log.warn("No hay quién expanda un cambio de reglas {}", event.kind)
-            // Los tests no se encolan por un cambio de reglas, así que este evento no existe
-            JobKind.TESTS -> log.warn("Un cambio de reglas no puede ser de tipo {}", event.kind)
+        val ordenar = ordenes[event.kind]
+        if (ordenar == null) {
+            log.warn("No hay quién publique las órdenes de un trabajo {}", event.kind)
+            return
         }
+        ids.forEach { ordenar.publish(it) }
     }
 }

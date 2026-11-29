@@ -47,28 +47,37 @@ class RuleChangeProducer(
         kind: RuleKind,
     ) {
         when (kind) {
-            RuleKind.LINT -> relintAll(ownerId)
-            // #37: el formateo automático todavía no existe, así que un cambio de reglas de formateo
-            // no deja trabajo pendiente. Publicar un evento que nadie expande sería ruido
-            RuleKind.FORMAT -> Unit
+            RuleKind.LINT -> encolar(ownerId, JobKind.LINT)
+            RuleKind.FORMAT -> encolar(ownerId, JobKind.FORMAT)
         }
     }
 
-    private fun relintAll(ownerId: String) {
-        val cuantos = asentar(ownerId) ?: return
+    private fun encolar(
+        ownerId: String,
+        kind: JobKind,
+    ) {
+        val cuantos = asentar(ownerId, kind) ?: return
         if (cuantos == 0) return
 
-        log.info("Se encoló el re-linteo de {} snippet(s) de un usuario", cuantos)
-        publicar(RuleChangeEvent(ownerId, JobKind.LINT))
+        log.info("Se encoló el trabajo {} de {} snippet(s) de un usuario", kind, cuantos)
+        publicar(RuleChangeEvent(ownerId, kind))
     }
 
-    /** Marca pendientes los snippets del usuario y asienta un trabajo por cada uno. Null si falló la base. */
-    private fun asentar(ownerId: String): Int? =
+    /**
+     * Asienta un trabajo por cada snippet del usuario. Null si falló la base.
+     *
+     * Para el linteo, además los marca pendientes: es lo que la UI muestra mientras corre. El formateo
+     * no tiene estado visible —lo que cambia es qué contenido se lee— así que no hay nada que marcar.
+     */
+    private fun asentar(
+        ownerId: String,
+        kind: JobKind,
+    ): Int? =
         try {
-            snippets.markLintPending(ownerId, LintStatus.PENDING)
+            if (kind == JobKind.LINT) snippets.markLintPending(ownerId, LintStatus.PENDING)
             val ids = snippets.idsOf(ownerId)
             // Las filas en una sola transacción: esto corre dentro del pedido del usuario
-            ledger.enqueueAll(ids, JobKind.LINT)
+            ledger.enqueueAll(ids, kind)
             ids.size
         } catch (failure: DataAccessException) {
             noSeEncolo(ownerId, failure)
@@ -84,12 +93,12 @@ class RuleChangeProducer(
             .onFailure { log.warn("No se pudo publicar el cambio de reglas de un usuario", it) }
     }
 
-    // Sin la fila no hay trabajo, y ni el barrido lo encuentra: los snippets quedan PENDING, que es la
-    // verdad, y se arregla al próximo cambio de reglas o del snippet
+    // Sin la fila no hay trabajo, y ni el barrido lo encuentra: se arregla al próximo cambio de reglas
+    // o del snippet. Para el linteo los snippets quedan PENDING, que es la verdad
     private fun noSeEncolo(
         ownerId: String,
         failure: Exception,
     ) {
-        log.error("No se pudo encolar el re-linteo de los snippets de {}", ownerId, failure)
+        log.error("No se pudo encolar el trabajo de los snippets de {}", ownerId, failure)
     }
 }

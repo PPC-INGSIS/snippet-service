@@ -54,6 +54,8 @@ import kotlin.test.assertTrue
         "snippets.lint-runs.stream=snippets.lint-runs.relint",
         "snippets.rule-changes.stream=snippets.rule-changes.relint",
         "snippets.rule-changes.group=snippets-relint",
+        "snippets.format-runs.stream=snippets.format-runs.relint",
+        "snippets.format-runs.group=snippets-relint",
         "snippets.lint-runs.group=snippets-relint",
         "snippets.test-runs.stream=snippets.test-runs.relint",
         "snippets.test-runs.group=snippets-relint",

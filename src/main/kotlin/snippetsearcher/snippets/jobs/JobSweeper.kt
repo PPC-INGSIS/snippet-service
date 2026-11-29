@@ -26,10 +26,11 @@ import java.util.UUID
 @Component
 class JobSweeper(
     private val ledger: JobLedger,
-    private val tests: TestRunProducer,
-    private val lints: LintProducer,
+    orders: List<JobOrders>,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    private val ordenes = orders.associateBy { it.kind }
 
     @Scheduled(
         fixedDelayString = "\${snippets.jobs.sweep-interval}",
@@ -62,12 +63,11 @@ class JobSweeper(
     ) {
         if (!ledger.requeue(snippetId, kind)) return
 
-        when (kind) {
-            JobKind.TESTS -> tests.publish(snippetId)
-            JobKind.LINT -> lints.publish(snippetId)
-            // #37. Mientras no exista, un trabajo de formateo no se encola, así que nunca llega acá
-            JobKind.FORMAT ->
-                log.warn("No hay quién encole un trabajo {}: el snippet {} queda a medias", kind, snippetId)
+        val ordenar = ordenes[kind]
+        if (ordenar == null) {
+            log.warn("No hay quién publique la orden de un trabajo {}: el snippet {} queda a medias", kind, snippetId)
+            return
         }
+        ordenar.publish(snippetId)
     }
 }
