@@ -48,6 +48,8 @@ import kotlin.test.assertTrue
         "snippets.test-runs.stream=snippets.test-runs.cliente",
         "snippets.test-runs.group=snippets-cliente",
         "snippets.lint-runs.stream=snippets.lint-runs.cliente",
+        "snippets.rule-changes.stream=snippets.rule-changes.cliente",
+        "snippets.rule-changes.group=snippets-cliente",
         "snippets.lint-runs.group=snippets-cliente",
     ],
 )

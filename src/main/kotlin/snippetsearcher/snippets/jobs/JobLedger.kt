@@ -19,7 +19,7 @@ import java.util.UUID
 @Service
 class JobLedger(
     private val jobs: SnippetJobRepository,
-    private val gaveUp: JobGaveUp,
+    private val gaveUp: List<JobGaveUp>,
     transactionManager: PlatformTransactionManager,
     @Value("\${snippets.jobs.max-attempts}") private val maxAttempts: Int,
     @Value("\${snippets.jobs.lease}") private val lease: Duration,
@@ -116,15 +116,23 @@ class JobLedger(
         return true
     }
 
-    /** Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer. */
+    /**
+     * Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer.
+     *
+     * **Solo toma lo que está en la cola.** Los dos caminos legítimos para que haya trabajo —`enqueue`
+     * desde el pedido del usuario y `requeue` desde el barrido— dejan la fila en QUEUED, así que una
+     * orden repetida no hace nada: dos cambios de reglas seguidos, o el barrido republicando algo que
+     * el expansor ya publicó, no vuelven a correr un trabajo terminado. Sin esto no daba un resultado
+     * mal, pero eran llamadas de más a PrintScript, que es justo lo que la teórica cuida con el pacing.
+     */
     fun take(
         snippetId: UUID,
         kind: JobKind,
     ): Boolean =
         transactions.execute {
             val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null) ?: return@execute false
-            if (job.status == JobStatus.FAILED) {
-                log.info("No se hizo el trabajo {} del snippet {}: ya estaba agotado", kind, snippetId)
+            if (job.status != JobStatus.QUEUED) {
+                log.info("No se hizo el trabajo {} del snippet {}: está en {}", kind, snippetId, job.status)
                 return@execute false
             }
             job.status = JobStatus.RUNNING
@@ -203,7 +211,9 @@ class JobLedger(
         kind: JobKind,
     ): Boolean {
         log.warn("Se agotaron los {} intentos del trabajo {} del snippet {}", maxAttempts, kind, snippetId)
-        gaveUp.gaveUp(snippetId, kind)
+        // A todos, y cada uno filtra por su kind: sumar un tipo de trabajo no toca el ledger, y con un
+        // solo JobGaveUp inyectado el segundo bean del tipo ya no dejaria arrancar a Spring
+        gaveUp.forEach { it.gaveUp(snippetId, kind) }
         return false
     }
 

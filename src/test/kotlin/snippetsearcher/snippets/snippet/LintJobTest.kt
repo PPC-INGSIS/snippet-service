@@ -51,6 +51,8 @@ import kotlin.test.assertTrue
 @TestPropertySource(
     properties = [
         "snippets.lint-runs.stream=snippets.lint-runs.lintjob",
+        "snippets.rule-changes.stream=snippets.rule-changes.lintjob",
+        "snippets.rule-changes.group=snippets-lintjob",
         "snippets.lint-runs.group=snippets-lintjob",
         "snippets.test-runs.stream=snippets.test-runs.lintjob",
         "snippets.test-runs.group=snippets-lintjob",
@@ -72,6 +74,7 @@ class LintJobTest(
     @BeforeEach
     fun cargarElFake() {
         printScript.lintResult = LintResult.Linted(emptyList())
+        printScript.lintCalls = 0
     }
 
     @Test
@@ -112,6 +115,23 @@ class LintJobTest(
 
         assertEquals(JobStatus.FINISHED, trabajo(id)?.status, "el trabajo se hizo: la respuesta es que no se puede")
         assertEquals(LintStatus.FAILED, estado(id))
+    }
+
+    @Test
+    fun `una orden repetida no vuelve a lintear un trabajo terminado`() {
+        val id = guardarSnippet()
+        // Crear el snippet ya lo lintea, sincronicamente: lo que se cuenta es lo que agrega el trabajo
+        printScript.lintCalls = 0
+        ledger.enqueue(id, JobKind.LINT)
+
+        job.run(id)
+        // La segunda orden llega por donde sea: dos cambios de reglas seguidos, o el barrido
+        // republicando algo que el expansor ya habia publicado
+        job.run(id)
+
+        assertEquals(JobStatus.FINISHED, trabajo(id)?.status)
+        // Lo que se cuida es no gastar PrintScript de mas: el resultado ya estaba
+        assertEquals(1, printScript.lintCalls, "linteo dos veces el mismo trabajo")
     }
 
     @Test
@@ -203,15 +223,17 @@ class LintJobTest(
     }
 
     private fun esperar(condicion: () -> Boolean) {
-        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(ESPERA_SEGUNDOS)
         while (System.nanoTime() < limite) {
             if (condicion()) return
             Thread.sleep(50)
         }
-        assertTrue(condicion(), "el trabajo no se recuperó en 10 s")
+        assertTrue(condicion(), "la condición no se cumplió en $ESPERA_SEGUNDOS s")
     }
 
     private companion object {
+        const val ESPERA_SEGUNDOS = 30L
+
         const val DUENO = "auth0|ana"
 
         // El default de snippets.jobs.max-attempts

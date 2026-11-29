@@ -29,6 +29,9 @@ class FakePrintScriptClient : PrintScriptClient {
     // Las últimas reglas que se mandaron a validar: para probar qué valor se manda de cada una
     var lastValidatedRules: Map<String, Any?>? = null
 
+    // Cuantas veces se pidio lintear: para probar que una orden repetida no vuelve a lintear
+    var lintCalls = 0
+
     // Las últimas reglas con las que se pidió lintear: para probar qué reglas se mandan
     var lastLintRules: Map<String, Any>? = null
 
@@ -84,6 +87,7 @@ class FakePrintScriptClient : PrintScriptClient {
         lastVersion = version
         lastContent = content
         lastLintRules = rules
+        lintCalls += 1
         return lintResult
     }
 
