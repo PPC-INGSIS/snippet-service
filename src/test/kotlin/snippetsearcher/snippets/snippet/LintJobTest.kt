@@ -156,14 +156,24 @@ class LintJobTest(
         val id = guardarSnippet()
         printScript.lintResult = LintResult.Failed("PrintScript no responde nunca")
         ledger.enqueue(id, JobKind.LINT)
+        // El primer intento, a mano: enqueue asienta la fila pero no publica nada
+        job.run(id)
 
-        // Cada vuelta es un intento que falla, y entre vuelta y vuelta el barrido lo reencola. Si el
-        // barrido reiniciara los intentos, esto no terminaria nunca: se reintentaria cada lease para
-        // siempre, que es justo lo que max-attempts existe para evitar
-        repeat(MAX_ATTEMPTS + 1) {
-            job.run(id)
+        /*
+         * Los demás intentos los hace el consumidor de verdad: el barrido publica, y si el test además
+         * llamara a job.run, los dos correrían el mismo trabajo a la vez y el resultado dependería de
+         * quién llega primero. Por eso acá se espera al consumidor en vez de correrlo a mano.
+         *
+         * Si el barrido reiniciara los intentos, esto no terminaria nunca: se reintentaria cada lease
+         * para siempre, que es justo lo que max-attempts existe para evitar.
+         */
+        (2..MAX_ATTEMPTS).forEach { intento ->
             envejecerElLease(id)
             sweeper.sweep()
+            esperar {
+                val trabajo = trabajo(id)
+                trabajo != null && trabajo.attempts == intento && trabajo.status != JobStatus.RUNNING
+            }
         }
 
         assertEquals(JobStatus.FAILED, trabajo(id)?.status, "el trabajo tendria que haberse agotado")
@@ -174,6 +184,20 @@ class LintJobTest(
         assertEquals(JobStatus.FAILED, trabajo(id)?.status)
         // Y el snippet lo dice: sin esto quedaria en `pending` para siempre, que es lo unico que ve
         // el usuario, como si todavia fuera a pasar algo
+        assertEquals(LintStatus.FAILED, estado(id))
+    }
+
+    // El consumidor que se muere antes de poder reintentar: el trabajo queda RUNNING con los intentos
+    // agotados, retryLater no corre nunca, y es el barrido el que lo tiene que dar por perdido
+    @Test
+    fun `el barrido da por perdido un trabajo colgado que ya agoto sus intentos`() {
+        val id = guardarSnippet()
+        jobs.save(SnippetJob(SnippetJobId(id, JobKind.LINT), JobStatus.RUNNING, MAX_ATTEMPTS, haceRato(), haceRato()))
+        repository.updateLintStatus(id, LintStatus.PENDING)
+
+        sweeper.sweep()
+
+        assertEquals(JobStatus.FAILED, trabajo(id)?.status)
         assertEquals(LintStatus.FAILED, estado(id))
     }
 
