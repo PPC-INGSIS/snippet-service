@@ -26,7 +26,14 @@ class SnippetService(
     fun create(
         ownerId: String,
         newSnippet: NewSnippet,
-    ): CreateSnippetResult = writer.create(ownerId, newSnippet)
+    ): CreateSnippetResult {
+        val resultado = writer.create(ownerId, newSnippet)
+        if (resultado is CreateSnippetResult.Created) {
+            // Sin esto, un snippet nuevo quedaba sin formatear hasta que se editara o cambiaran las reglas
+            snippetChanged.created(resultado.snippet.id)
+        }
+        return resultado
+    }
 
     /**
      * Un snippet que el usuario puede leer (es el dueño, o se lo compartieron), con su contenido,
