@@ -223,15 +223,17 @@ class LintJobTest(
     }
 
     private fun esperar(condicion: () -> Boolean) {
-        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(ESPERA_SEGUNDOS)
         while (System.nanoTime() < limite) {
             if (condicion()) return
             Thread.sleep(50)
         }
-        assertTrue(condicion(), "el trabajo no se recuperó en 10 s")
+        assertTrue(condicion(), "la condición no se cumplió en $ESPERA_SEGUNDOS s")
     }
 
     private companion object {
+        const val ESPERA_SEGUNDOS = 30L
+
         const val DUENO = "auth0|ana"
 
         // El default de snippets.jobs.max-attempts

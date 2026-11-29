@@ -158,17 +158,24 @@ class RelintTest(
 
     private fun estado(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintStatus
 
-    // El linteo corre en otro thread: se espera a que la condición se cumpla, con tope
+    /*
+     * El trabajo corre en otro thread y pasa por dos colas: el evento y después la orden por snippet.
+     * Cada salto puede esperar un ciclo de poll del StreamReceiver, así que el tope es generoso: en
+     * una máquina libre tarda menos de un segundo, y en el runner del CI con 10 s se agotaba.
+     * Un tope alto solo cuesta tiempo cuando el test ya está fallando.
+     */
     private fun esperar(condicion: () -> Boolean) {
-        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(ESPERA_SEGUNDOS)
         while (System.nanoTime() < limite) {
             if (condicion()) return
             Thread.sleep(50)
         }
-        assertTrue(condicion(), "el re-linteo no terminó en 10 s")
+        assertTrue(condicion(), "la condición no se cumplió en $ESPERA_SEGUNDOS s")
     }
 
     private companion object {
+        const val ESPERA_SEGUNDOS = 30L
+
         const val REGLA = "mandatory-single-space-separation"
         const val REGLA_FORMATO = "space-before-colon"
 
