@@ -1,11 +1,8 @@
 package snippetsearcher.snippets.jobs
 
-import org.austral.ingsis.redis.RedisStreamConsumer
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.data.redis.connection.stream.ObjectRecord
 import org.springframework.data.redis.core.RedisTemplate
-import org.springframework.data.redis.stream.StreamReceiver
 import org.springframework.stereotype.Component
 import snippetsearcher.snippets.snippet.SnippetRepository
 
@@ -24,8 +21,9 @@ import snippetsearcher.snippets.snippet.SnippetRepository
  * del evento no tiene fila de trabajo, y la orden sobre él no hace nada: `JobLedger.take` no encuentra
  * trabajo y el consumidor corta ahí. Es más barato que una consulta que cruce trabajos con dueños.
  *
- * **Nada puede escaparse de `onMessage`.** La librería se suscribe con `Flux.subscribe` sin manejador
- * de error: una excepción no corta este mensaje sino **la suscripción entera**.
+ * **Publica las órdenes con `RedisTemplate`, que bloquea**, y eso solo es seguro porque
+ * [JobStreamConsumer] corre esto fuera del event loop de Lettuce. Adentro, el `XADD` esperaba una
+ * respuesta que su propio hilo tenía que entregar, y con pocas CPUs se colgaba (`Redis command timed out`).
  */
 @Component
 class RuleChangeConsumer(
@@ -35,24 +33,16 @@ class RuleChangeConsumer(
     private val snippets: SnippetRepository,
     private val events: RuleChangeEvents,
     private val lints: LintProducer,
-) : RedisStreamConsumer<String>(stream, group, redis) {
+) : JobStreamConsumer(stream, group, redis, "rule-changes") {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    override fun options(): StreamReceiver.StreamReceiverOptions<String, ObjectRecord<String, String>> =
-        StreamReceiver.StreamReceiverOptions
-            .builder()
-            .targetType(String::class.java)
-            .build()
-
-    override fun onMessage(record: ObjectRecord<String, String>) {
-        runCatching {
-            val event = events.read(record.value)
-            if (event == null) {
-                log.warn("Se descartó un cambio de reglas que no se pudo leer: {}", record.value)
-                return@runCatching
-            }
-            expandir(event)
-        }.onFailure { log.error("No se pudo expandir el cambio de reglas '{}'", record.value, it) }
+    override fun handle(value: String) {
+        val event = events.read(value)
+        if (event == null) {
+            log.warn("Se descartó un cambio de reglas que no se pudo leer: {}", value)
+            return
+        }
+        expandir(event)
     }
 
     private fun expandir(event: RuleChangeEvent) {
