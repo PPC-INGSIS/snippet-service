@@ -2,7 +2,6 @@ package snippetsearcher.snippets.jobs
 
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.redis.core.RedisTemplate
-import org.springframework.stereotype.Component
 import snippetsearcher.snippets.snippet.LintJob
 import java.util.UUID
 
@@ -16,7 +15,7 @@ import java.util.UUID
  * usuario —pueden ser cientos— y no tienen que ponerse delante de los tests de alguien que acaba de
  * guardar un snippet y está esperando verlos.
  */
-@Component
+@JobConsumer
 class LintConsumer(
     @Value("\${snippets.lint-runs.stream}") stream: String,
     @Value("\${snippets.lint-runs.group}") group: String,
