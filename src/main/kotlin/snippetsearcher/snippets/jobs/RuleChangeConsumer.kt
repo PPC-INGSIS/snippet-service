@@ -3,7 +3,6 @@ package snippetsearcher.snippets.jobs
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.redis.core.RedisTemplate
-import org.springframework.stereotype.Component
 import snippetsearcher.snippets.snippet.SnippetRepository
 
 /**
@@ -25,7 +24,7 @@ import snippetsearcher.snippets.snippet.SnippetRepository
  * [JobStreamConsumer] corre esto fuera del event loop de Lettuce. Adentro, el `XADD` esperaba una
  * respuesta que su propio hilo tenía que entregar, y con pocas CPUs se colgaba (`Redis command timed out`).
  */
-@Component
+@JobConsumer
 class RuleChangeConsumer(
     @Value("\${snippets.rule-changes.stream}") stream: String,
     @Value("\${snippets.rule-changes.group}") group: String,

@@ -2,7 +2,6 @@ package snippetsearcher.snippets.jobs
 
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.redis.core.RedisTemplate
-import org.springframework.stereotype.Component
 import snippetsearcher.snippets.formatting.FormatJob
 import java.util.UUID
 
@@ -12,7 +11,7 @@ import java.util.UUID
  * Solo transporte: lee el id y le pasa el trabajo a [FormatJob]. En qué hilo corre y por qué nada se
  * escapa lo resuelve [JobStreamConsumer].
  */
-@Component
+@JobConsumer
 class FormatConsumer(
     @Value("\${snippets.format-runs.stream}") stream: String,
     @Value("\${snippets.format-runs.group}") group: String,

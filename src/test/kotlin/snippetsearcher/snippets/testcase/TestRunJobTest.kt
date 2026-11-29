@@ -53,6 +53,8 @@ import kotlin.test.assertTrue
 @SpringBootTest
 @TestPropertySource(
     properties = [
+        // Esta clase prueba los trabajos de punta a punta: necesita los consumidores, que en los tests están apagados
+        "snippets.jobs.consumers-enabled=true",
         "snippets.test-runs.stream=snippets.test-runs.job",
         "snippets.test-runs.group=snippets-job",
         "snippets.lint-runs.stream=snippets.lint-runs.job",
