@@ -24,10 +24,13 @@ import java.util.UUID
 class LintProducer(
     @Value("\${snippets.lint-runs.stream}") stream: String,
     redis: RedisTemplate<String, String>,
-) : RedisStreamProducer(stream, redis) {
+) : RedisStreamProducer(stream, redis),
+    JobOrders {
+    override val kind = JobKind.LINT
+
     private val log = LoggerFactory.getLogger(javaClass)
 
-    fun publish(snippetId: UUID) {
+    override fun publish(snippetId: UUID) {
         runCatching { emit<String>(snippetId.toString()) }
             // La fila quedó en QUEUED, así que el barrido la levanta: se retrasa, no se pierde
             .onFailure { log.warn("No se pudo publicar el re-linteo del snippet {}", snippetId, it) }

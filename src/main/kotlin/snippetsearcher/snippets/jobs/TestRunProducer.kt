@@ -7,7 +7,6 @@ import org.springframework.dao.DataAccessException
 import org.springframework.data.redis.core.RedisTemplate
 import org.springframework.stereotype.Component
 import org.springframework.transaction.TransactionException
-import snippetsearcher.snippets.testcase.TestRunQueue
 import java.util.UUID
 
 /**
@@ -30,10 +29,12 @@ class TestRunProducer(
     redis: RedisTemplate<String, String>,
     private val ledger: JobLedger,
 ) : RedisStreamProducer(stream, redis),
-    TestRunQueue {
+    JobOrders {
+    override val kind = JobKind.TESTS
+
     private val log = LoggerFactory.getLogger(javaClass)
 
-    override fun enqueue(snippetId: UUID) {
+    fun enqueue(snippetId: UUID) {
         try {
             ledger.enqueue(snippetId, JobKind.TESTS)
         } catch (failure: DataAccessException) {
@@ -51,7 +52,7 @@ class TestRunProducer(
      * El mensaje es el id y nada más: el consumidor lee el snippet de la base, así que no puede
      * trabajar sobre datos viejos que viajaron en el mensaje.
      */
-    fun publish(snippetId: UUID) {
+    override fun publish(snippetId: UUID) {
         runCatching { emit<String>(snippetId.toString()) }
             .onFailure { log.warn("No se pudo publicar el trabajo de los tests del snippet {}", snippetId, it) }
     }

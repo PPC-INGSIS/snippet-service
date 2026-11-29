@@ -50,6 +50,8 @@ import kotlin.test.assertTrue
         "snippets.lint-runs.stream=snippets.lint-runs.cliente",
         "snippets.rule-changes.stream=snippets.rule-changes.cliente",
         "snippets.rule-changes.group=snippets-cliente",
+        "snippets.format-runs.stream=snippets.format-runs.cliente",
+        "snippets.format-runs.group=snippets-cliente",
         "snippets.lint-runs.group=snippets-cliente",
     ],
 )

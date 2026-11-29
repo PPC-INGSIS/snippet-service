@@ -12,11 +12,40 @@ interface AssetClient {
     fun put(
         snippetId: UUID,
         content: String,
+        kind: ContentKind = ContentKind.ORIGINAL,
     ): SaveContentResult
 
-    fun get(snippetId: UUID): ContentResult
+    fun get(
+        snippetId: UUID,
+        kind: ContentKind = ContentKind.ORIGINAL,
+    ): ContentResult
 
-    fun delete(snippetId: UUID): DeleteContentResult
+    fun delete(
+        snippetId: UUID,
+        kind: ContentKind = ContentKind.ORIGINAL,
+    ): DeleteContentResult
+}
+
+/**
+ * Las dos versiones del contenido de un snippet.
+ *
+ * El formateado se guarda **con otra clave en el mismo container** y no en un container aparte: un
+ * container nuevo dependería de que el asset service de la cátedra lo cree solo, y eso no se puede
+ * verificar sin desplegarlo. Una clave derivada funciona con cualquier almacenamiento de clave-valor.
+ */
+enum class ContentKind {
+    /** Lo que el usuario guardó. Lo escribe el PUT y es el que nunca se pierde (US 13). */
+    ORIGINAL,
+
+    /** Derivado: el original con las reglas de formateo activas del dueño (US 12). */
+    FORMATTED,
+    ;
+
+    fun keyOf(snippetId: UUID): String =
+        when (this) {
+            ORIGINAL -> snippetId.toString()
+            FORMATTED -> "$snippetId-formatted"
+        }
 }
 
 sealed interface DeleteContentResult {

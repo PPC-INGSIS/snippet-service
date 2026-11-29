@@ -67,6 +67,8 @@ import kotlin.test.assertTrue
         "snippets.lint-runs.stream=snippets.lint-runs.relay",
         "snippets.rule-changes.stream=snippets.rule-changes.relay",
         "snippets.rule-changes.group=snippets-relay",
+        "snippets.format-runs.stream=snippets.format-runs.relay",
+        "snippets.format-runs.group=snippets-relay",
         "snippets.lint-runs.group=snippets-relay",
     ],
 )

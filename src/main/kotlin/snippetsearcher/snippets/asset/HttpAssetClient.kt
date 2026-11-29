@@ -26,11 +26,12 @@ class HttpAssetClient(
     override fun put(
         snippetId: UUID,
         content: String,
+        kind: ContentKind,
     ): SaveContentResult =
         try {
             restClient
                 .put()
-                .uri(PATH, CONTAINER, snippetId)
+                .uri(PATH, CONTAINER, kind.keyOf(snippetId))
                 .contentType(MediaType("text", "plain", StandardCharsets.UTF_8))
                 .body(content)
                 .retrieve()
@@ -45,12 +46,15 @@ class HttpAssetClient(
             SaveContentResult.Failed(FAILED_MESSAGE)
         }
 
-    override fun get(snippetId: UUID): ContentResult =
+    override fun get(
+        snippetId: UUID,
+        kind: ContentKind,
+    ): ContentResult =
         try {
             val bytes =
                 restClient
                     .get()
-                    .uri(PATH, CONTAINER, snippetId)
+                    .uri(PATH, CONTAINER, kind.keyOf(snippetId))
                     .retrieve()
                     .body<ByteArray>()
 
@@ -66,11 +70,14 @@ class HttpAssetClient(
             ContentResult.Failed(FAILED_MESSAGE)
         }
 
-    override fun delete(snippetId: UUID): DeleteContentResult =
+    override fun delete(
+        snippetId: UUID,
+        kind: ContentKind,
+    ): DeleteContentResult =
         try {
             restClient
                 .delete()
-                .uri(PATH, CONTAINER, snippetId)
+                .uri(PATH, CONTAINER, kind.keyOf(snippetId))
                 .retrieve()
                 .toBodilessEntity()
 

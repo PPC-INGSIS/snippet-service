@@ -53,6 +53,8 @@ import kotlin.test.assertNull
         "snippets.lint-runs.stream=snippets.lint-runs.job",
         "snippets.rule-changes.stream=snippets.rule-changes.job",
         "snippets.rule-changes.group=snippets-job",
+        "snippets.format-runs.stream=snippets.format-runs.job",
+        "snippets.format-runs.group=snippets-job",
         "snippets.lint-runs.group=snippets-job",
     ],
 )

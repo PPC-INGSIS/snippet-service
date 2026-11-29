@@ -13,6 +13,7 @@ import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
+import snippetsearcher.snippets.jobs.TestRunProducer
 import snippetsearcher.snippets.language.ValidationResult
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.ExecutionResult
@@ -57,6 +58,8 @@ import kotlin.test.assertTrue
         "snippets.lint-runs.stream=snippets.lint-runs.job",
         "snippets.rule-changes.stream=snippets.rule-changes.job",
         "snippets.rule-changes.group=snippets-job",
+        "snippets.format-runs.stream=snippets.format-runs.job",
+        "snippets.format-runs.group=snippets-job",
         "snippets.lint-runs.group=snippets-job",
     ],
 )
@@ -70,7 +73,7 @@ class TestRunJobTest(
 ) {
     // Como campos y no en el constructor: el constructor ya está en el límite de parámetros de detekt
     @Autowired
-    private lateinit var queue: TestRunQueue
+    private lateinit var queue: TestRunProducer
 
     @Autowired
     private lateinit var resultados: TestCaseResultStore

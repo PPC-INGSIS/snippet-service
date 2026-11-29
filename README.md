@@ -14,6 +14,13 @@ No ejecuta ni valida código. Para eso le pide al servicio del lenguaje que corr
 
 De los resultados de tests guarda **el último, no un historial**: es lo que la UI muestra al lado de cada test.
 
+Del contenido, el asset service guarda **dos versiones** por snippet:
+
+| | Qué es | Quién la escribe |
+|---|---|---|
+| **original** | Lo que el usuario guardó. Es la canónica y nunca se pierde (US 13) | El `PUT /snippets/{id}` |
+| **formateada** | Derivada: el original con las reglas de formateo activas del dueño (US 12) | El trabajo en segundo plano |
+
 Lo que **no** guarda: el contenido del snippet (está en el asset service) ni quién tiene acceso a qué (está en Permisos).
 ## Stack
 
@@ -162,6 +169,8 @@ GET /snippets/{id}
 ```
 
 Lo mismo que un elemento del listado **más `content`**, que solo viaja acá: en un listado de 100 snippets serían 100 pedidos al asset service.
+
+**`content` es la versión formateada si existe, y si no la original.** Es lo que hace visible el formateo automático (US 12): habilitás una regla de formateo y al rato tus snippets se leen formateados, sin que nadie haya pisado lo que escribiste —el original sigue bajo su clave, para la descarga de la US 13—. Un `PUT` descarta la copia formateada, así que entre que guardás y el trabajo corre se lee lo que acabás de escribir, no una versión vieja. Y si el asset service falla al pedir la formateada, se cae al original: una copia derivada que no se puede leer no tiene que impedir ver el snippet.
 
 `compliance` dice si el snippet cumple las **reglas de linteo activas de su dueño**, también en un snippet que te compartieron: las reglas son las del dueño, no las de quien lo mira.
 
@@ -357,7 +366,9 @@ Los `PUT` reemplazan las reglas de ese tipo con la lista que mandó la UI. El bo
 - **El reemplazo es total.** Una regla guardada que no viene en la lista deja de estar guardada y vuelve a su default. Así funciona la UI, que manda siempre la lista entera. Se aceptan más campos (`name`, `since`), y se ignoran.
 - **Deshabilitar no pierde el valor.** `isActive` y `value` se guardan por separado: una regla con `"isActive": false, "value": 2` vuelve a salir con `2`.
 - **Valida PrintScript, no Snippets.** Antes de guardar se manda cada regla a su `POST /rules/{kind}/validate`, con el `value` como valor o, si es `null`, con `isActive`, que es lo que espera un flag. Si alguna no existe o su valor no sirve, no se guarda nada.
-- **El `PUT /rules/lint` vuelve a lintear todos tus snippets, en segundo plano** (US 15), y contesta sin esperarlo. Los snippets quedan en `pending` —el `compliance` del listado— y un consumidor los relintea de a uno. Es **un mensaje por snippet**: así cada uno avanza, falla y se reintenta por su cuenta, y el que falla siempre no frena a los demás. El `PUT /rules/format` todavía no dispara nada.
+- **El `PUT /rules/lint` vuelve a lintear todos tus snippets, en segundo plano** (US 15), y contesta sin esperarlo. Los snippets quedan en `pending` —el `compliance` del listado— y un consumidor los relintea de a uno. Se expande en **una orden por snippet**: así cada uno avanza, falla y se reintenta por su cuenta, y el que falla siempre no frena a los demás.
+- **El `PUT /rules/format` formatea todos tus snippets, también en segundo plano** (US 12), con el mismo mecanismo. No hay estado que mirar como el `compliance` del linteo: lo que cambia es que `content` empieza a devolver la versión formateada.
+- **El pedido publica un solo mensaje**, no uno por snippet: un **evento** ("este usuario cambió sus reglas de linteo") que un consumidor expande. Con 200 snippets, el `PUT` paga un `XADD` y no 200. Y sumar otra reacción al cambio de reglas —una métrica, una notificación— es otro consumidor del mismo evento, con **su propio grupo**: en un grupo de Redis cada mensaje le llega a uno solo, así que compartiendo grupo se robarían los eventos.
 - **Si el linteo de un snippet se da por perdido, su `compliance` queda en `failed`**, no en `pending`. Pasa después de 3 intentos con PrintScript sin contestar, y es importante que se vea: el estado del trabajo es interno, así que sin esto el snippet se quedaría en `pending` para siempre, como si todavía fuera a pasar algo.
 - Status:
   - `200` con la lista resultante, con la misma forma que el `GET`.

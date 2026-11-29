@@ -12,7 +12,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Con `failWith` se le pide que falle, para probar qué pasa cuando el servicio no responde.
  */
 class FakeAssetClient : AssetClient {
-    private val contents = ConcurrentHashMap<UUID, String>()
+    // Por snippet y por version: si las dos compartieran clave, guardar el formateado pisaria el
+    // original, que es justo lo que no tiene que pasar (US 13)
+    private val contents = ConcurrentHashMap<Pair<UUID, ContentKind>, String>()
 
     /** Si no es null, put(), get() y delete() fallan con este mensaje en vez de actuar. */
     var failWith: String? = null
@@ -27,26 +29,36 @@ class FakeAssetClient : AssetClient {
     override fun put(
         snippetId: UUID,
         content: String,
+        kind: ContentKind,
     ): SaveContentResult {
         failWith?.let { return SaveContentResult.Failed(it) }
 
-        contents[snippetId] = content
+        contents[snippetId to kind] = content
         return SaveContentResult.Saved
     }
 
-    override fun get(snippetId: UUID): ContentResult {
+    override fun get(
+        snippetId: UUID,
+        kind: ContentKind,
+    ): ContentResult {
         gets++
         failWith?.let { return ContentResult.Failed(it) }
 
-        return contents[snippetId]?.let { ContentResult.Found(it) } ?: ContentResult.NotFound
+        return contents[snippetId to kind]?.let { ContentResult.Found(it) } ?: ContentResult.NotFound
     }
 
-    override fun delete(snippetId: UUID): DeleteContentResult {
+    override fun delete(
+        snippetId: UUID,
+        kind: ContentKind,
+    ): DeleteContentResult {
         (failWith ?: failDeletesWith)?.let { return DeleteContentResult.Failed(it) }
 
-        contents.remove(snippetId)
+        contents.remove(snippetId to kind)
         return DeleteContentResult.Deleted
     }
+
+    /** El contenido formateado que se guardo, o null. Para probar que el trabajo de formateo lo dejo. */
+    fun formatted(snippetId: UUID): String? = contents[snippetId to ContentKind.FORMATTED]
 
     fun clear() {
         contents.clear()
