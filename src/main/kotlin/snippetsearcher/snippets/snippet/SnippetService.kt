@@ -225,16 +225,20 @@ class SnippetService(
     ): UpdateSnippetResult {
         val resultado = writer.update(ownerId, id, changes)
         if (resultado is UpdateSnippetResult.Updated) {
-            snippetChanged.changed(id)
             /*
              * La copia formateada era del contenido viejo, asi que se descarta y se encola de nuevo.
-             * El orden importa: hasta que el trabajo corra, lo que se lee es el original, que es lo
-             * que el usuario acaba de escribir. Al reves —dejarla y confiar en que el trabajo la
-             * reemplace— el usuario veria su edicion desaparecer hasta que el trabajo termine.
+             * El orden importa, y en los dos sentidos:
+             * - Descartar antes de encolar: si fuera al reves, un trabajo rapido escribiria la copia
+             *   nueva y el descarte la borraria, y el snippet quedaria sin formatear hasta el proximo
+             *   cambio.
+             * - Descartar y no dejarla para que el trabajo la reemplace: hasta que corra, lo que se lee
+             *   es el original, que es lo que el usuario acaba de escribir. Si no, veria su edicion
+             *   desaparecer hasta que el trabajo termine.
              */
             if (!contents.discardFormatted(id)) {
                 log.warn("Se actualizó el snippet {} pero quedó su contenido formateado viejo", id)
             }
+            snippetChanged.changed(id)
         }
         return resultado
     }

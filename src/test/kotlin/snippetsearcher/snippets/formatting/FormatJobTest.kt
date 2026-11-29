@@ -108,20 +108,31 @@ class FormatJobTest(
         assertEquals(ORIGINAL, assertIs<FindSnippetResult.Found>(leido).content)
     }
 
+    /*
+     * Lo que se verifica es a dónde llega, no un estado intermedio: guardar encola el formateo y el
+     * consumidor de verdad lo hace en otro hilo, así que mirar "la copia no existe" justo después del
+     * update compite con él. Lo que tiene que pasar siempre es que la copia termine siendo la del
+     * contenido nuevo.
+     *
+     * Si update descartara la copia después de encolar, un trabajo rápido escribiría la nueva y el
+     * descarte la borraría: el trabajo terminaría y la copia no estaría. Este test lo agarra cuando el
+     * consumidor le gana al descarte.
+     */
     @Test
-    fun `guardar el snippet descarta el formateado viejo`() {
+    fun `guardar el snippet rehace el formateado con el contenido nuevo`() {
         val id = guardarSnippet()
         ledger.enqueue(id, JobKind.FORMAT)
         job.run(id)
         assertEquals(FORMATEADO, asset.formatted(id))
+        printScript.formatResult = FormatResult.Formatted(OTRO_FORMATEADO)
 
         snippets.update(dueno, id, NewSnippet("Saludo", "Imprime 2", "printscript", "1.1", OTRO_ORIGINAL))
 
-        // Si quedara el formateado viejo, el usuario veria desaparecer lo que acaba de escribir
-        assertNull(asset.formatted(id), "quedó la versión formateada del contenido viejo")
-        assertEquals(OTRO_ORIGINAL, assertIs<FindSnippetResult.Found>(snippets.find(dueno, id)).content)
-        // Y queda encolado de nuevo, para rehacerla
-        esperar { trabajo(id) != null }
+        esperar { trabajo(id)?.status == JobStatus.FINISHED }
+        assertEquals(OTRO_FORMATEADO, asset.formatted(id), "la copia formateada no es la del contenido nuevo")
+        assertEquals(OTRO_FORMATEADO, assertIs<FindSnippetResult.Found>(snippets.find(dueno, id)).content)
+        // Y el original es lo que el usuario guardó: el formateo nunca lo pisa
+        assertEquals(OTRO_ORIGINAL, assertIs<ContentResult.Found>(asset.get(id)).content)
     }
 
     @Test
@@ -184,5 +195,6 @@ class FormatJobTest(
         const val ORIGINAL = "println( 1 );"
         const val OTRO_ORIGINAL = "println( 2 );"
         const val FORMATEADO = "println(1);"
+        const val OTRO_FORMATEADO = "println(2);"
     }
 }
