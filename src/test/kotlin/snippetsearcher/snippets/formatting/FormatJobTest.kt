@@ -11,7 +11,6 @@ import snippetsearcher.snippets.asset.ContentResult
 import snippetsearcher.snippets.asset.FakeAssetClient
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
 import snippetsearcher.snippets.jobs.JobKind
-import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
@@ -63,8 +62,6 @@ import kotlin.test.assertTrue
 )
 class FormatJobTest(
     @Autowired private val snippets: SnippetService,
-    @Autowired private val job: FormatJob,
-    @Autowired private val ledger: JobLedger,
     @Autowired private val jobs: SnippetJobRepository,
     @Autowired private val printScript: FakePrintScriptClient,
     @Autowired private val asset: FakeAssetClient,
@@ -73,15 +70,15 @@ class FormatJobTest(
 
     @BeforeEach
     fun cargarElFake() {
+        // Antes de crear: crear ya encola el formateo, y el consumidor puede correrlo enseguida
         printScript.formatResult = FormatResult.Formatted(FORMATEADO)
     }
 
     @Test
-    fun `el trabajo guarda el formateado aparte y el original queda intacto`() {
+    fun `crear un snippet lo formatea en segundo plano y el original queda intacto`() {
         val id = guardarSnippet()
 
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        esperarElFormateo(id)
 
         assertEquals(JobStatus.FINISHED, trabajo(id)?.status)
         assertEquals(FORMATEADO, asset.formatted(id), "no quedó la versión formateada")
@@ -92,22 +89,12 @@ class FormatJobTest(
     @Test
     fun `leer el snippet devuelve el formateado, no el original`() {
         val id = guardarSnippet()
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        esperarElFormateo(id)
 
         val leido = snippets.find(dueno, id)
 
         // Es lo que hace visible la US 12: el usuario ve sus snippets formateados
         assertEquals(FORMATEADO, assertIs<FindSnippetResult.Found>(leido).content)
-    }
-
-    @Test
-    fun `antes de que el trabajo corra se lee el original`() {
-        val id = guardarSnippet()
-
-        val leido = snippets.find(dueno, id)
-
-        assertEquals(ORIGINAL, assertIs<FindSnippetResult.Found>(leido).content)
     }
 
     /*
@@ -123,8 +110,7 @@ class FormatJobTest(
     @Test
     fun `guardar el snippet rehace el formateado con el contenido nuevo`() {
         val id = guardarSnippet()
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        esperarElFormateo(id)
         assertEquals(FORMATEADO, asset.formatted(id))
         printScript.formatResult = FormatResult.Formatted(OTRO_FORMATEADO)
 
@@ -137,16 +123,22 @@ class FormatJobTest(
         assertEquals(OTRO_ORIGINAL, assertIs<ContentResult.Found>(asset.get(id)).content)
     }
 
+    /*
+     * Cubre también lo que antes probaba "antes de que el trabajo corra se lee el original": sin copia
+     * formateada, find devuelve el original. Ese test ya no se puede escribir sin competir con el
+     * consumidor, porque crear encola el trabajo y puede terminar antes de que el test lea.
+     */
     @Test
     fun `un codigo que el lenguaje no puede formatear no se reintenta`() {
-        val id = guardarSnippet()
         printScript.formatResult = FormatResult.Rejected("falta un ';'")
 
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        val id = guardarSnippet()
+        esperarElFormateo(id)
 
         // Es un resultado, no una falla: reintentarlo daria lo mismo para siempre
-        assertEquals(JobStatus.FINISHED, trabajo(id)?.status)
+        val trabajo = trabajo(id)
+        assertEquals(JobStatus.FINISHED, trabajo?.status)
+        assertEquals(1, trabajo?.attempts)
         assertNull(asset.formatted(id))
         // Y sin copia formateada se sigue leyendo el original, que es lo que el usuario escribio
         assertEquals(ORIGINAL, assertIs<FindSnippetResult.Found>(snippets.find(dueno, id)).content)
@@ -154,11 +146,10 @@ class FormatJobTest(
 
     @Test
     fun `si PrintScript no contesta el trabajo queda para reintentar`() {
-        val id = guardarSnippet()
         printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
 
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        val id = guardarSnippet()
+        esperarElFormateo(id)
 
         val trabajo = trabajo(id)
         assertEquals(JobStatus.QUEUED, trabajo?.status, "sin resultado hay que volver a intentarlo")
@@ -168,8 +159,7 @@ class FormatJobTest(
     @Test
     fun `borrar el snippet se lleva las dos versiones`() {
         val id = guardarSnippet()
-        ledger.enqueue(id, JobKind.FORMAT)
-        job.run(id)
+        esperarElFormateo(id)
 
         snippets.delete(dueno, id)
 
@@ -179,6 +169,14 @@ class FormatJobTest(
     private fun guardarSnippet(): UUID {
         val creado = snippets.create(dueno, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", ORIGINAL))
         return assertIs<CreateSnippetResult.Created>(creado).snippet.id
+    }
+
+    /*
+     * Espera al trabajo que encoló crear el snippet, termine como termine. No alcanza con "no está
+     * RUNNING": recién creado está QUEUED con cero intentos, que es antes de correr y no después.
+     */
+    private fun esperarElFormateo(snippetId: UUID) {
+        esperar { trabajo(snippetId)?.let { it.attempts >= 1 && it.status != JobStatus.RUNNING } ?: false }
     }
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.FORMAT)).orElse(null)
