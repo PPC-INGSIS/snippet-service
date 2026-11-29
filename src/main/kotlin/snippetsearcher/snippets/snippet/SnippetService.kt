@@ -47,6 +47,25 @@ class SnippetService(
     fun find(
         userId: String,
         id: UUID,
+    ): FindSnippetResult = read(userId, id, contents::contentOf)
+
+    /**
+     * Lo que el usuario escribió, sin formatear (US 13), con el mismo acceso que [find]: si lo puede
+     * leer, puede bajar su original.
+     *
+     * Si el snippet nunca se formateó, devuelve lo mismo que [find], y está bien: lo que ve en el
+     * editor es lo que escribió. El original existe siempre, así que acá no hay un caso "sin original".
+     */
+    fun findOriginal(
+        userId: String,
+        id: UUID,
+    ): FindSnippetResult = read(userId, id, contents::originalOf)
+
+    // El acceso es el mismo para las dos versiones: cambia solo qué contenido se lee
+    private fun read(
+        userId: String,
+        id: UUID,
+        content: (UUID) -> SnippetContentResult,
     ): FindSnippetResult {
         val snippet =
             when (val read = access.readable(userId, id)) {
@@ -59,16 +78,15 @@ class SnippetService(
                 is ReadAccess.Unknown -> return FindSnippetResult.AccessUnknown(read.message)
             }
 
-        // Lo que ve el usuario: el formateado si existe, y si no el original (ver SnippetContents)
-        return when (val content = contents.contentOf(id)) {
-            is SnippetContentResult.Found -> FindSnippetResult.Found(snippet, content.content)
+        return when (val found = content(id)) {
+            is SnippetContentResult.Found -> FindSnippetResult.Found(snippet, found.content)
             // Crear guarda el contenido antes que la fila, así que una fila sin contenido no debería existir.
             // Si pasa, el log es el único rastro: al usuario le llega un error genérico
             SnippetContentResult.Missing -> {
                 log.warn("El snippet {} existe pero su contenido no está en el asset service", id)
                 FindSnippetResult.ContentMissing
             }
-            is SnippetContentResult.Unavailable -> FindSnippetResult.ContentUnavailable(content.message)
+            is SnippetContentResult.Unavailable -> FindSnippetResult.ContentUnavailable(found.message)
         }
     }
 
