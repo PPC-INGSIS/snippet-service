@@ -5,24 +5,20 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.stereotype.Service
-import snippetsearcher.snippets.asset.AssetClient
-import snippetsearcher.snippets.asset.ContentResult
-import snippetsearcher.snippets.asset.DeleteContentResult
 import snippetsearcher.snippets.permissions.DeleteAccessesResult
 import snippetsearcher.snippets.permissions.PermissionsClient
 import snippetsearcher.snippets.permissions.RegisterAccessResult
 import snippetsearcher.snippets.permissions.SharedSnippetsResult
-import snippetsearcher.snippets.testcase.TestRunQueue
 import java.util.UUID
 
 @Service
 class SnippetService(
     private val repository: SnippetRepository,
-    private val assetClient: AssetClient,
+    private val contents: SnippetContent,
     private val permissionsClient: PermissionsClient,
     private val access: SnippetAccess,
     private val writer: SnippetWriter,
-    private val testRuns: TestRunQueue,
+    private val snippetChanged: SnippetChanged,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -56,15 +52,16 @@ class SnippetService(
                 is ReadAccess.Unknown -> return FindSnippetResult.AccessUnknown(read.message)
             }
 
-        return when (val content = assetClient.get(id)) {
-            is ContentResult.Found -> FindSnippetResult.Found(snippet, content.content)
+        // Lo que ve el usuario: el formateado si existe, y si no el original (ver SnippetContents)
+        return when (val content = contents.contentOf(id)) {
+            is SnippetContentResult.Found -> FindSnippetResult.Found(snippet, content.content)
             // Crear guarda el contenido antes que la fila, así que una fila sin contenido no debería existir.
             // Si pasa, el log es el único rastro: al usuario le llega un error genérico
-            ContentResult.NotFound -> {
+            SnippetContentResult.Missing -> {
                 log.warn("El snippet {} existe pero su contenido no está en el asset service", id)
                 FindSnippetResult.ContentMissing
             }
-            is ContentResult.Failed -> FindSnippetResult.ContentUnavailable(content.message)
+            is SnippetContentResult.Unavailable -> FindSnippetResult.ContentUnavailable(content.message)
         }
     }
 
@@ -227,7 +224,18 @@ class SnippetService(
         changes: NewSnippet,
     ): UpdateSnippetResult {
         val resultado = writer.update(ownerId, id, changes)
-        if (resultado is UpdateSnippetResult.Updated) testRuns.enqueue(id)
+        if (resultado is UpdateSnippetResult.Updated) {
+            snippetChanged.changed(id)
+            /*
+             * La copia formateada era del contenido viejo, asi que se descarta y se encola de nuevo.
+             * El orden importa: hasta que el trabajo corra, lo que se lee es el original, que es lo
+             * que el usuario acaba de escribir. Al reves —dejarla y confiar en que el trabajo la
+             * reemplace— el usuario veria su edicion desaparecer hasta que el trabajo termine.
+             */
+            if (!contents.discardFormatted(id)) {
+                log.warn("Se actualizó el snippet {} pero quedó su contenido formateado viejo", id)
+            }
+        }
         return resultado
     }
 
@@ -248,8 +256,9 @@ class SnippetService(
 
         repository.delete(snippet)
 
-        if (assetClient.delete(id) is DeleteContentResult.Failed) {
-            log.warn("Se borró el snippet {} pero quedó su contenido en el asset service", id)
+        // Las dos versiones: la original y la formateada, que es derivada pero ocupa lugar igual
+        if (!contents.deleteBoth(id)) {
+            log.warn("Se borró el snippet {} pero quedó algún contenido en el asset service", id)
         }
         if (permissionsClient.deleteAccesses(id) is DeleteAccessesResult.Failed) {
             log.warn("Se borró el snippet {} pero quedaron sus accesos en Permisos", id)

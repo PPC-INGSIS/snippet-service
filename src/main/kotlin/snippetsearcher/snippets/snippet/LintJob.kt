@@ -61,14 +61,27 @@ class LintJob(
 }
 
 /**
- * El contenido de un snippet, sin chequear accesos.
+ * El contenido de un snippet, en sus dos versiones y sin chequear accesos.
  *
- * El trabajo corre sin usuario y sobre un snippet que ya sabe de quién es, así que no hay acceso que
- * verificar: pedirlo por `SnippetService.find` obligaría a inventar un usuario para una regla que acá
- * no aplica.
+ * Sin accesos porque los trabajos en segundo plano corren sin usuario y sobre un snippet que ya saben
+ * de quién es: pedirlo por `SnippetService.find` obligaría a inventar un usuario para una regla que
+ * ahí no aplica.
+ *
+ * **Acá vive la regla de qué contenido ve el usuario**, en un solo lugar: el formateado si existe y si
+ * no el original.
  */
-fun interface SnippetContent {
+interface SnippetContent {
+    /** Lo que ve el usuario: el formateado si existe, y si no el original. */
     fun contentOf(snippetId: UUID): SnippetContentResult
+
+    /** El original, siempre. Lo usa el trabajo de formateo, que no puede formatear su propia salida. */
+    fun originalOf(snippetId: UUID): SnippetContentResult
+
+    /** Borra las dos versiones. True si las dos se fueron. */
+    fun deleteBoth(snippetId: UUID): Boolean
+
+    /** Borra solo la copia formateada, que quedó vieja. True si se fue. */
+    fun discardFormatted(snippetId: UUID): Boolean
 }
 
 sealed interface SnippetContentResult {
