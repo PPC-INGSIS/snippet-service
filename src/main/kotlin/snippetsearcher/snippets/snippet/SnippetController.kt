@@ -88,33 +88,10 @@ class SnippetController(
     ): ResponseEntity<out Any> {
         val ownerId = jwt.subject ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
 
-        return when (val result = service.find(ownerId, id)) {
-            is FindSnippetResult.Found ->
-                ResponseEntity.ok(
-                    result.snippet.toDetailResponse(
-                        autorDe(result.snippet),
-                        extensionDe(result.snippet),
-                        result.content,
-                        ownerId,
-                    ),
-                )
-
-            FindSnippetResult.NotFound -> ResponseEntity.notFound().build()
-
-            // 502: el snippet existe pero Permisos no contestó, así que no se sabe si se puede leer
-            is FindSnippetResult.AccessUnknown ->
-                ResponseEntity
-                    .status(HttpStatus.BAD_GATEWAY)
-                    .body(UpstreamErrorResponse("No se pudo verificar el acceso al snippet"))
-
-            // 500 y no 502: el asset service contestó bien, lo inconsistente son nuestros datos (ya quedó en el log)
-            FindSnippetResult.ContentMissing -> ResponseEntity.internalServerError().build()
-
-            // 502 y no 404: el snippet existe, falló el servicio que guarda su contenido
-            is FindSnippetResult.ContentUnavailable ->
-                ResponseEntity
-                    .status(HttpStatus.BAD_GATEWAY)
-                    .body(UpstreamErrorResponse("No se pudo leer el contenido del snippet"))
+        return service.find(ownerId, id).toResponse {
+            ResponseEntity.ok(
+                it.snippet.toDetailResponse(autorDe(it.snippet), extensionDe(it.snippet), it.content, ownerId),
+            )
         }
     }
 
