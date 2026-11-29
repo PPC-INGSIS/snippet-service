@@ -74,6 +74,7 @@ class LintJobTest(
     @BeforeEach
     fun cargarElFake() {
         printScript.lintResult = LintResult.Linted(emptyList())
+        printScript.lintCalls = 0
     }
 
     @Test
@@ -114,6 +115,23 @@ class LintJobTest(
 
         assertEquals(JobStatus.FINISHED, trabajo(id)?.status, "el trabajo se hizo: la respuesta es que no se puede")
         assertEquals(LintStatus.FAILED, estado(id))
+    }
+
+    @Test
+    fun `una orden repetida no vuelve a lintear un trabajo terminado`() {
+        val id = guardarSnippet()
+        // Crear el snippet ya lo lintea, sincronicamente: lo que se cuenta es lo que agrega el trabajo
+        printScript.lintCalls = 0
+        ledger.enqueue(id, JobKind.LINT)
+
+        job.run(id)
+        // La segunda orden llega por donde sea: dos cambios de reglas seguidos, o el barrido
+        // republicando algo que el expansor ya habia publicado
+        job.run(id)
+
+        assertEquals(JobStatus.FINISHED, trabajo(id)?.status)
+        // Lo que se cuida es no gastar PrintScript de mas: el resultado ya estaba
+        assertEquals(1, printScript.lintCalls, "linteo dos veces el mismo trabajo")
     }
 
     @Test

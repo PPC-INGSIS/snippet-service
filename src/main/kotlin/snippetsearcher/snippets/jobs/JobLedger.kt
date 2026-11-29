@@ -116,15 +116,23 @@ class JobLedger(
         return true
     }
 
-    /** Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer. */
+    /**
+     * Pasa el trabajo a RUNNING y cuenta el intento. False si no hay trabajo que hacer.
+     *
+     * **Solo toma lo que está en la cola.** Los dos caminos legítimos para que haya trabajo —`enqueue`
+     * desde el pedido del usuario y `requeue` desde el barrido— dejan la fila en QUEUED, así que una
+     * orden repetida no hace nada: dos cambios de reglas seguidos, o el barrido republicando algo que
+     * el expansor ya publicó, no vuelven a correr un trabajo terminado. Sin esto no daba un resultado
+     * mal, pero eran llamadas de más a PrintScript, que es justo lo que la teórica cuida con el pacing.
+     */
     fun take(
         snippetId: UUID,
         kind: JobKind,
     ): Boolean =
         transactions.execute {
             val job = jobs.findById(SnippetJobId(snippetId, kind)).orElse(null) ?: return@execute false
-            if (job.status == JobStatus.FAILED) {
-                log.info("No se hizo el trabajo {} del snippet {}: ya estaba agotado", kind, snippetId)
+            if (job.status != JobStatus.QUEUED) {
+                log.info("No se hizo el trabajo {} del snippet {}: está en {}", kind, snippetId, job.status)
                 return@execute false
             }
             job.status = JobStatus.RUNNING

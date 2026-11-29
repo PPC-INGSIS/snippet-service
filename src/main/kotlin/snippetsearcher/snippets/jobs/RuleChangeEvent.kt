@@ -14,6 +14,12 @@ import tools.jackson.databind.ObjectMapper
  *
  * Y es **uno solo por cambio**, no uno por snippet: el pedido del usuario publica un `XADD` en vez de
  * N, y el fan-out queda en segundo plano.
+ *
+ * **Quien quiera reaccionar necesita su propio grupo de consumidores.** En un grupo de Redis cada
+ * mensaje le llega a uno solo, así que un consumidor nuevo en el mismo grupo que el expansor no suma
+ * una reacción: se roban los eventos entre sí. Con su propio grupo, los dos reciben todos. Es el mismo
+ * problema que nos rompió tests, y es la condición para que "sumar una reacción sin tocar nada" sea
+ * cierto.
  */
 data class RuleChangeEvent(
     val ownerId: String,
