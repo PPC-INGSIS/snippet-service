@@ -174,6 +174,8 @@ Lo mismo que un elemento del listado **más `content`**, que solo viaja acá: en
 
 `compliance` dice si el snippet cumple las **reglas de linteo activas de su dueño**, también en un snippet que te compartieron: las reglas son las del dueño, no las de quien lo mira.
 
+El `compliance` es el del **contenido que se muestra** —la copia formateada si existe, y si no el original—, no el del original.
+
 | `compliance` | Qué significa |
 |---|---|
 | `compliant` | Se linteó y no tiene ninguna violación |
@@ -269,6 +271,7 @@ Un test case es un nombre, las entradas que se le van a dar y las salidas que se
 - **Después de 3 intentos** (`SNIPPETS_TEST_RUNS_MAX_ATTEMPTS`) el trabajo se da por perdido y no se reintenta más: un snippet que falla siempre no puede tapar a los demás.
 - **Lo que falta por hacer se sabe de la base, no de Redis.** La librería de la cátedra confirma cada mensaje al entregarlo (`receiveAutoAck`), así que un consumidor que se cae no lo recupera. El estado de cada trabajo vive en la tabla `snippet_job`, que es la misma para correr los tests y para el re-linteo.
 - **Un trabajo que queda colgado se vuelve a encolar solo.** Un barrido cada minuto busca los que nadie tomó y los que alguien tomó y abandonó —un `started_at` más viejo que `SNIPPETS_JOBS_LEASE`, 5 minutos por defecto, es un consumidor que se murió y no uno trabajando— y los publica de nuevo. Volver a encolar algo que sí se estaba haciendo es inofensivo: el resultado se sobreescribe, así que el lease puede errar del lado de esperar.
+- **El formateo dispara un re-linteo.** Cuando el trabajo de formateo (`FORMAT`) guarda la copia formateada, encola uno de linteo (`LINT`): cambió lo que se lee, y el `compliance` tiene que ser el de ese contenido y no el del original. Hasta que el linteo corre queda el estado anterior, sin pasar a `pending`. Si el formateo se rechaza o falla, no hay copia nueva y no se vuelve a lintear.
 - **Editar un test borra su resultado**: el guardado era de un test que esperaba otra cosa.
 
 `result` es **cómo salió la última corrida en segundo plano**, o `null` si nunca corrió. No lo escribe `/tests/run`: ese endpoint corre lo que le mandan, que puede ser un test que ni está guardado. `pending` es del snippet y no del test, porque el trabajo es por snippet: mientras esté en `true`, lo que diga `result` puede quedar viejo en cualquier momento.

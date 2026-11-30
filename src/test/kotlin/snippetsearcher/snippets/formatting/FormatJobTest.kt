@@ -2,24 +2,31 @@ package snippetsearcher.snippets.formatting
 
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.asset.ContentResult
 import snippetsearcher.snippets.asset.FakeAssetClient
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
 import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
 import snippetsearcher.snippets.language.FormatResult
+import snippetsearcher.snippets.language.LintResult
+import snippetsearcher.snippets.language.LintViolation
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.FakePrintScriptClient
 import snippetsearcher.snippets.printscript.FakePrintScriptConfiguration
 import snippetsearcher.snippets.snippet.CreateSnippetResult
 import snippetsearcher.snippets.snippet.FindSnippetResult
+import snippetsearcher.snippets.snippet.LintStatus
 import snippetsearcher.snippets.snippet.NewSnippet
 import snippetsearcher.snippets.snippet.SnippetService
 import java.util.UUID
@@ -38,7 +45,10 @@ import kotlin.test.assertTrue
  *
  * Streams propios, los cuatro: cada contexto de Spring registra sus consumidores en el grupo, y en un
  * grupo de Redis cada mensaje le llega a uno solo.
+ *
+ * El ledger es un spy para poder hacer fallar el encolado del linteo. El resto de las llamadas son las reales.
  */
+@MockitoSpyBean(types = [JobLedger::class])
 @Import(
     TestcontainersConfiguration::class,
     FakePrintScriptConfiguration::class,
@@ -65,6 +75,8 @@ class FormatJobTest(
     @Autowired private val jobs: SnippetJobRepository,
     @Autowired private val printScript: FakePrintScriptClient,
     @Autowired private val asset: FakeAssetClient,
+    @Autowired private val formatJob: FormatJob,
+    @Autowired private val ledger: JobLedger,
 ) {
     private val dueno = "auth0|ana-${UUID.randomUUID()}"
 
@@ -156,6 +168,53 @@ class FormatJobTest(
         assertEquals(1, trabajo?.attempts)
     }
 
+    // Como en el re-linteo: el primer formateo falla para tener el id antes de que el trabajo guarde la copia
+    @Test
+    fun `si no se puede encolar el linteo el formateo queda para reintentar`() {
+        printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+        doThrow(DataAccessResourceFailureException("connection reset")).`when`(ledger).enqueue(id, JobKind.LINT)
+
+        printScript.formatResult = FormatResult.Formatted(FORMATEADO)
+        formatJob.run(id)
+
+        assertEquals(JobStatus.QUEUED, trabajo(id)?.status, "sin el linteo asentado el formateo no está terminado")
+        assertNull(trabajoDeLinteo(id))
+    }
+
+    /*
+     * El primer formateo falla a propósito, y el segundo se corre a mano: así el linteo de crear queda
+     * hecho antes de que exista la copia, y el único que puede dejar el estado nuevo es el re-linteo.
+     */
+    @Test
+    fun `guardar la copia formateada vuelve a lintear el snippet sobre esa copia`() {
+        printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
+        printScript.lintResult = LintResult.Linted(listOf(LintViolation("una-regla", "falta un espacio", 1, 1)))
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+        assertEquals(LintStatus.NOT_COMPLIANT, estadoDeLinteo(id))
+
+        printScript.formatResult = FormatResult.Formatted(FORMATEADO)
+        printScript.lintResult = LintResult.Linted(emptyList())
+        formatJob.run(id)
+
+        esperar { trabajoDeLinteo(id)?.status == JobStatus.FINISHED }
+        assertEquals(FORMATEADO, printScript.lastContent, "no se linteó la copia formateada")
+        assertEquals(LintStatus.COMPLIANT, estadoDeLinteo(id))
+    }
+
+    @Test
+    fun `si el formateo se rechaza no se vuelve a lintear`() {
+        printScript.formatResult = FormatResult.Rejected("falta un ';'")
+
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+
+        // Sin copia formateada se sigue leyendo el original, que ya se linteó al crear
+        assertNull(trabajoDeLinteo(id))
+    }
+
     @Test
     fun `borrar el snippet se lleva las dos versiones`() {
         val id = guardarSnippet()
@@ -180,6 +239,11 @@ class FormatJobTest(
     }
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.FORMAT)).orElse(null)
+
+    private fun trabajoDeLinteo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)
+
+    private fun estadoDeLinteo(snippetId: UUID) =
+        assertIs<FindSnippetResult.Found>(snippets.find(dueno, snippetId)).snippet.lintStatus
 
     private fun esperar(condicion: () -> Boolean) {
         val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(ESPERA_SEGUNDOS)

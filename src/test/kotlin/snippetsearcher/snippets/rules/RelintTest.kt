@@ -13,6 +13,7 @@ import snippetsearcher.snippets.jobs.JobKind
 import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
+import snippetsearcher.snippets.language.FormatResult
 import snippetsearcher.snippets.language.LintResult
 import snippetsearcher.snippets.language.RuleDefinition
 import snippetsearcher.snippets.language.RuleKind
@@ -84,6 +85,8 @@ class RelintTest(
     fun cargarElFake() {
         printScript.rulesResult = RulesResult.Found(listOf(RuleDefinition(REGLA, "Punto y coma", "1.0", true)))
         printScript.lintResult = LintResult.Linted(emptyList())
+        // Crear encola el formateo, y guardar la copia encolaría un re-linteo que compite con el del test
+        printScript.formatResult = FormatResult.Rejected("este test no formatea")
     }
 
     @Test
@@ -134,7 +137,7 @@ class RelintTest(
 
         rules.replace(dueno, RuleKind.FORMAT, listOf(UserRuleData(REGLA_FORMATO, active = true, value = null)))
 
-        // El formateo automático es #37: hoy no hay nada que hacer en segundo plano con sus reglas
+        // La regla sola no relintea: lo hace el formateo al guardar la copia, y acá el fake lo rechaza
         assertNull(trabajo(id), "se encoló un re-linteo por una regla de formateo")
     }
 

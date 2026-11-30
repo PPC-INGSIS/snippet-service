@@ -7,6 +7,7 @@ import snippetsearcher.snippets.asset.ContentKind
 import snippetsearcher.snippets.asset.SaveContentResult
 import snippetsearcher.snippets.jobs.JobKind
 import snippetsearcher.snippets.jobs.JobLedger
+import snippetsearcher.snippets.jobs.LintProducer
 import snippetsearcher.snippets.snippet.SnippetContent
 import snippetsearcher.snippets.snippet.SnippetContentResult
 import snippetsearcher.snippets.snippet.SnippetRepository
@@ -27,6 +28,9 @@ import java.util.UUID
  * **Un código que no se puede formatear es un resultado, no un trabajo que falla.** Si el lenguaje lo
  * rechaza, reintentarlo da lo mismo: el trabajo termina y la copia formateada simplemente no existe,
  * así que se sigue leyendo el original. Lo que sí se reintenta es que PrintScript no haya contestado.
+ *
+ * **Guardar la copia formateada encola un re-linteo.** Cambió lo que se lee, y el estado de linteo era
+ * del original: sin esto quedaría el de un contenido que el usuario ya no ve.
  */
 @Service
 class FormatJob(
@@ -35,6 +39,7 @@ class FormatJob(
     private val formatter: SnippetFormatService,
     private val assetClient: AssetClient,
     private val ledger: JobLedger,
+    private val lints: LintProducer,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -93,7 +98,13 @@ class FormatJob(
         content: String,
     ) {
         when (val saved = assetClient.put(snippetId, content, ContentKind.FORMATTED)) {
-            is SaveContentResult.Saved -> ledger.finish(snippetId, JobKind.FORMAT)
+            is SaveContentResult.Saved ->
+                // El formateo no está terminado hasta que quedó asentado el re-linteo
+                if (lints.enqueue(snippetId)) {
+                    ledger.finish(snippetId, JobKind.FORMAT)
+                } else {
+                    ledger.retryLater(snippetId, JobKind.FORMAT, "no se pudo encolar el linteo")
+                }
             // Se formateó pero no se pudo guardar: el trabajo no está hecho
             is SaveContentResult.Failed -> ledger.retryLater(snippetId, JobKind.FORMAT, saved.message)
         }
