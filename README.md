@@ -174,6 +174,8 @@ Lo mismo que un elemento del listado **más `content`**, que solo viaja acá: en
 
 `compliance` dice si el snippet cumple las **reglas de linteo activas de su dueño**, también en un snippet que te compartieron: las reglas son las del dueño, no las de quien lo mira.
 
+El `compliance` es el del **contenido que se muestra** —la copia formateada si existe, y si no el original—, no el del original.
+
 | `compliance` | Qué significa |
 |---|---|
 | `compliant` | Se linteó y no tiene ninguna violación |
