@@ -2,15 +2,19 @@ package snippetsearcher.snippets.formatting
 
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.asset.ContentResult
 import snippetsearcher.snippets.asset.FakeAssetClient
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
 import snippetsearcher.snippets.jobs.JobKind
+import snippetsearcher.snippets.jobs.JobLedger
 import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
@@ -41,7 +45,10 @@ import kotlin.test.assertTrue
  *
  * Streams propios, los cuatro: cada contexto de Spring registra sus consumidores en el grupo, y en un
  * grupo de Redis cada mensaje le llega a uno solo.
+ *
+ * El ledger es un spy para poder hacer fallar el encolado del linteo. El resto de las llamadas son las reales.
  */
+@MockitoSpyBean(types = [JobLedger::class])
 @Import(
     TestcontainersConfiguration::class,
     FakePrintScriptConfiguration::class,
@@ -69,6 +76,7 @@ class FormatJobTest(
     @Autowired private val printScript: FakePrintScriptClient,
     @Autowired private val asset: FakeAssetClient,
     @Autowired private val formatJob: FormatJob,
+    @Autowired private val ledger: JobLedger,
 ) {
     private val dueno = "auth0|ana-${UUID.randomUUID()}"
 
@@ -158,6 +166,21 @@ class FormatJobTest(
         val trabajo = trabajo(id)
         assertEquals(JobStatus.QUEUED, trabajo?.status, "sin resultado hay que volver a intentarlo")
         assertEquals(1, trabajo?.attempts)
+    }
+
+    // Como en el re-linteo: el primer formateo falla para tener el id antes de que el trabajo guarde la copia
+    @Test
+    fun `si no se puede encolar el linteo el formateo queda para reintentar`() {
+        printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+        doThrow(DataAccessResourceFailureException("connection reset")).`when`(ledger).enqueue(id, JobKind.LINT)
+
+        printScript.formatResult = FormatResult.Formatted(FORMATEADO)
+        formatJob.run(id)
+
+        assertEquals(JobStatus.QUEUED, trabajo(id)?.status, "sin el linteo asentado el formateo no está terminado")
+        assertNull(trabajoDeLinteo(id))
     }
 
     /*
