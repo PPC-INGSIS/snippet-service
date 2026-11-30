@@ -39,20 +39,31 @@ class SnippetLinter(
             databaseFailed(snippet, failure)
         }
 
+    /**
+     * Las violaciones del contenido con la versión del snippet y las reglas de linteo activas de su
+     * dueño, sin guardar nada. `null` si el lenguaje del snippet no está en el catálogo.
+     */
+    fun violations(
+        snippet: Snippet,
+        content: String,
+    ): LintResult? {
+        val language =
+            languages.find(snippet.language) ?: run {
+                log.warn("No se linteó el snippet {}: su lenguaje no está en el catálogo", snippet.id)
+                return null
+            }
+        val active = rules.activeRules(snippet.ownerId, snippet.language, RuleKind.LINT)
+        return language.lint(snippet.version, content, active)
+    }
+
     // FAILED no se arregla reintentando: el lenguaje no puede lintearlo así como está.
     // PENDING sí: el servicio del lenguaje falló y otro intento puede funcionar
     private fun statusOf(
         snippet: Snippet,
         content: String,
-    ): LintStatus {
-        val language =
-            languages.find(snippet.language) ?: run {
-                log.warn("No se linteó el snippet {}: su lenguaje no está en el catálogo", snippet.id)
-                return LintStatus.FAILED
-            }
-        val active = rules.activeRules(snippet.ownerId, snippet.language, RuleKind.LINT)
-
-        return when (val result = language.lint(snippet.version, content, active)) {
+    ): LintStatus =
+        when (val result = violations(snippet, content)) {
+            null -> LintStatus.FAILED
             is LintResult.Linted -> if (result.violations.isEmpty()) LintStatus.COMPLIANT else LintStatus.NOT_COMPLIANT
             is LintResult.Rejected -> {
                 log.warn("El lenguaje rechazó lintear el snippet {}: {}", snippet.id, result.message)
@@ -63,7 +74,6 @@ class SnippetLinter(
                 LintStatus.PENDING
             }
         }
-    }
 
     private fun databaseFailed(
         snippet: Snippet,
