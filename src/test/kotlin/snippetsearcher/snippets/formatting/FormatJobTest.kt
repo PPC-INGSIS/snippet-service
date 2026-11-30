@@ -15,11 +15,14 @@ import snippetsearcher.snippets.jobs.JobStatus
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
 import snippetsearcher.snippets.language.FormatResult
+import snippetsearcher.snippets.language.LintResult
+import snippetsearcher.snippets.language.LintViolation
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.FakePrintScriptClient
 import snippetsearcher.snippets.printscript.FakePrintScriptConfiguration
 import snippetsearcher.snippets.snippet.CreateSnippetResult
 import snippetsearcher.snippets.snippet.FindSnippetResult
+import snippetsearcher.snippets.snippet.LintStatus
 import snippetsearcher.snippets.snippet.NewSnippet
 import snippetsearcher.snippets.snippet.SnippetService
 import java.util.UUID
@@ -65,6 +68,7 @@ class FormatJobTest(
     @Autowired private val jobs: SnippetJobRepository,
     @Autowired private val printScript: FakePrintScriptClient,
     @Autowired private val asset: FakeAssetClient,
+    @Autowired private val formatJob: FormatJob,
 ) {
     private val dueno = "auth0|ana-${UUID.randomUUID()}"
 
@@ -156,6 +160,38 @@ class FormatJobTest(
         assertEquals(1, trabajo?.attempts)
     }
 
+    /*
+     * El primer formateo falla a propósito, y el segundo se corre a mano: así el linteo de crear queda
+     * hecho antes de que exista la copia, y el único que puede dejar el estado nuevo es el re-linteo.
+     */
+    @Test
+    fun `guardar la copia formateada vuelve a lintear el snippet sobre esa copia`() {
+        printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
+        printScript.lintResult = LintResult.Linted(listOf(LintViolation("una-regla", "falta un espacio", 1, 1)))
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+        assertEquals(LintStatus.NOT_COMPLIANT, estadoDeLinteo(id))
+
+        printScript.formatResult = FormatResult.Formatted(FORMATEADO)
+        printScript.lintResult = LintResult.Linted(emptyList())
+        formatJob.run(id)
+
+        esperar { trabajoDeLinteo(id)?.status == JobStatus.FINISHED }
+        assertEquals(FORMATEADO, printScript.lastContent, "no se linteó la copia formateada")
+        assertEquals(LintStatus.COMPLIANT, estadoDeLinteo(id))
+    }
+
+    @Test
+    fun `si el formateo se rechaza no se vuelve a lintear`() {
+        printScript.formatResult = FormatResult.Rejected("falta un ';'")
+
+        val id = guardarSnippet()
+        esperarElFormateo(id)
+
+        // Sin copia formateada se sigue leyendo el original, que ya se linteó al crear
+        assertNull(trabajoDeLinteo(id))
+    }
+
     @Test
     fun `borrar el snippet se lleva las dos versiones`() {
         val id = guardarSnippet()
@@ -180,6 +216,11 @@ class FormatJobTest(
     }
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.FORMAT)).orElse(null)
+
+    private fun trabajoDeLinteo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)
+
+    private fun estadoDeLinteo(snippetId: UUID) =
+        assertIs<FindSnippetResult.Found>(snippets.find(dueno, snippetId)).snippet.lintStatus
 
     private fun esperar(condicion: () -> Boolean) {
         val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(ESPERA_SEGUNDOS)

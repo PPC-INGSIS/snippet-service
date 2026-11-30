@@ -15,6 +15,7 @@ import snippetsearcher.snippets.jobs.JobSweeper
 import snippetsearcher.snippets.jobs.SnippetJob
 import snippetsearcher.snippets.jobs.SnippetJobId
 import snippetsearcher.snippets.jobs.SnippetJobRepository
+import snippetsearcher.snippets.language.FormatResult
 import snippetsearcher.snippets.language.LintResult
 import snippetsearcher.snippets.language.LintViolation
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
@@ -79,6 +80,8 @@ class LintJobTest(
     fun cargarElFake() {
         printScript.lintResult = LintResult.Linted(emptyList())
         printScript.lintCalls = 0
+        // Crear encola el formateo, y guardar la copia encolaría un re-linteo que compite con el del test
+        printScript.formatResult = FormatResult.Rejected("este test no formatea")
     }
 
     @Test
