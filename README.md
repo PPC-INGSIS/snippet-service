@@ -264,7 +264,7 @@ Un test case es un nombre, las entradas que se le van a dar y las salidas que se
 
 `input` y `output` están **en singular aunque sean listas** porque así los nombra la UI (`TestCase` en `printscript-ui`). Las dos son opcionales al crear: sin ellas, el test no pide entradas o no espera salidas.
 
-**Al actualizar un snippet, sus tests corren solos** (US 16). El `PUT` contesta sin esperarlos: deja el trabajo encolado y lo toma un consumidor. Las reglas son estas, y valen también para el linteo y el formateo automáticos cuando se hagan:
+**Al actualizar un snippet, sus tests corren solos** (US 16). El `PUT` contesta sin esperarlos: deja el trabajo encolado y lo toma un consumidor. Las reglas son estas, y son las mismas para el linteo y el formateo automáticos (ver [Reglas de formateo y linteo](#reglas-de-formateo-y-linteo)):
 
 - **Un test que falla no es un trabajo que falla.** Si el snippet imprimió otra cosa, eso es un resultado: se guarda y no se reintenta. Si lo que falla es PrintScript, no hay resultado y el trabajo queda para reintentar. Sin esa distinción, un test que legítimamente falla se reintentaría para siempre.
 - **Cada test se guarda al terminar**, no todos juntos al final: si el trabajo se corta por la mitad, lo que ya corrió se ve.
