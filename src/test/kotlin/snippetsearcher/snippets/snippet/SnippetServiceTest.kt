@@ -115,6 +115,31 @@ class SnippetServiceTest(
     }
 
     @Test
+    fun `no guarda un snippet con el nombre vacio ni valida su codigo`() {
+        val before = repository.count()
+
+        val result = service.create(owner, saludo.copy(name = ""))
+
+        val rejected = assertIs<CreateSnippetResult.Rejected>(result)
+        assertEquals("El nombre no puede estar vacío", rejected.message)
+        assertNull(printScript.lastVersion)
+        assertEquals(before, repository.count())
+        assertEquals(0, asset.count())
+        assertEquals(0, permissions.count())
+    }
+
+    @Test
+    fun `no guarda un snippet con la descripcion solo con espacios`() {
+        val before = repository.count()
+
+        val result = service.create(owner, saludo.copy(description = "   "))
+
+        val rejected = assertIs<CreateSnippetResult.Rejected>(result)
+        assertEquals("La descripción no puede estar vacía", rejected.message)
+        assertEquals(before, repository.count())
+    }
+
+    @Test
     fun `el contenido queda guardado en el asset service y no en la base`() {
         val result = service.create(owner, saludo)
 
@@ -378,6 +403,30 @@ class SnippetServiceTest(
         assertEquals("El lenguaje 'python' no existe", rejected.message)
         assertNull(printScript.lastVersion)
         assertEquals("printscript", repository.findById(snippet.id).orElseThrow().language)
+        assertSigueIgual(snippet.id)
+    }
+
+    @Test
+    fun `con el nombre vacio no cambia nada ni valida el codigo`() {
+        val snippet = created()
+        // created() ya validó el código al crear el snippet: se borra para probar solo el update
+        printScript.lastVersion = null
+
+        val result = service.update(owner, snippet.id, despedida.copy(name = ""))
+
+        val rejected = assertIs<UpdateSnippetResult.Rejected>(result)
+        assertEquals("El nombre no puede estar vacío", rejected.message)
+        assertNull(printScript.lastVersion)
+        assertSigueIgual(snippet.id)
+    }
+
+    @Test
+    fun `el snippet de otro usuario con el nombre vacio sigue sin encontrarse`() {
+        val snippet = created()
+
+        val result = service.update("auth0|beto", snippet.id, despedida.copy(name = ""))
+
+        assertIs<UpdateSnippetResult.NotFound>(result)
         assertSigueIgual(snippet.id)
     }
 
