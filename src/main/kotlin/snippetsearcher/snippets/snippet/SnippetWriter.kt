@@ -82,8 +82,13 @@ class SnippetWriter(
     }
 
     private fun validate(snippet: NewSnippet): ValidationResult =
-        languages.find(snippet.language)?.validate(snippet.version, snippet.content)
-            ?: ValidationResult.Rejected("El lenguaje '${snippet.language}' no existe")
+        when {
+            snippet.name.isBlank() -> ValidationResult.Rejected("El nombre no puede estar vacío")
+            snippet.description.isBlank() -> ValidationResult.Rejected("La descripción no puede estar vacía")
+            else ->
+                languages.find(snippet.language)?.validate(snippet.version, snippet.content)
+                    ?: ValidationResult.Rejected("El lenguaje '${snippet.language}' no existe")
+        }
 
     /**
      * La fila se actualiza y se manda a la base (flush) **antes** de guardar el contenido, y el commit
