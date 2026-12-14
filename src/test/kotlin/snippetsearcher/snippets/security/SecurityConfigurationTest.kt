@@ -12,6 +12,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.options
 import org.springframework.test.web.servlet.post
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.printscript.FakePrintScriptConfiguration
@@ -96,6 +97,58 @@ class SecurityConfigurationTest(
             .get("/users") { with(jwt().authorities(SimpleGrantedAuthority("SCOPE_write:snippets"))) }
             .andExpect {
                 status { isForbidden() }
+            }
+    }
+
+    // --- CORS (el origen permitido, https://ui.test, está en config/application.properties de test) ---
+
+    @Test
+    fun `el preflight desde un origen permitido responde sin token y con los headers de CORS`() {
+        mockMvc
+            .options("/snippets") {
+                header("Origin", "https://ui.test")
+                header("Access-Control-Request-Method", "POST")
+                header("Access-Control-Request-Headers", "authorization,content-type")
+            }.andExpect {
+                status { isOk() }
+                header { string("Access-Control-Allow-Origin", "https://ui.test") }
+            }
+    }
+
+    @Test
+    fun `el preflight desde un origen que no esta en la lista responde 403`() {
+        mockMvc
+            .options("/snippets") {
+                header("Origin", "https://otro.test")
+                header("Access-Control-Request-Method", "POST")
+            }.andExpect {
+                status { isForbidden() }
+                header { doesNotExist("Access-Control-Allow-Origin") }
+            }
+    }
+
+    @Test
+    fun `un pedido desde un origen que no esta en la lista lo frena CORS antes que la autenticacion`() {
+        mockMvc
+            .post("/snippets") {
+                header("Origin", "https://otro.test")
+                contentType = MediaType.APPLICATION_JSON
+                content = "{}"
+            }.andExpect {
+                status { isForbidden() }
+            }
+    }
+
+    @Test
+    fun `un pedido del mismo origen no pasa por CORS y llega a la autenticacion`() {
+        // MockMvc atiende en http://localhost: el navegador de la propia UI manda su mismo origen
+        mockMvc
+            .post("/snippets") {
+                header("Origin", "http://localhost")
+                contentType = MediaType.APPLICATION_JSON
+                content = "{}"
+            }.andExpect {
+                status { isUnauthorized() }
             }
     }
 }
