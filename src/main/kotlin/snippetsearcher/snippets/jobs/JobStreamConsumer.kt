@@ -6,6 +6,8 @@ import org.springframework.beans.factory.DisposableBean
 import org.springframework.data.redis.connection.stream.ObjectRecord
 import org.springframework.data.redis.core.RedisTemplate
 import org.springframework.data.redis.stream.StreamReceiver
+import reactor.core.publisher.Mono
+import java.time.Duration
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -52,6 +54,10 @@ abstract class JobStreamConsumer(
         StreamReceiver.StreamReceiverOptions
             .builder()
             .targetType(String::class.java)
+            .onErrorResume { failure ->
+                log.warn("Fallo la lectura de {}: se reintenta en 1 s", streamKey, failure)
+                Mono.delay(Duration.ofSeconds(1)).then()
+            }
             .build()
 
     /**
