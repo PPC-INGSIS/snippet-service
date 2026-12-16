@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 
-
 @RestController
 class BadGatewayDemoController {
     private val log = LoggerFactory.getLogger(javaClass)
