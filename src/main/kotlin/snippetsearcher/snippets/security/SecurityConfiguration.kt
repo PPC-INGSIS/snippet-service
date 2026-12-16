@@ -42,6 +42,8 @@ class SecurityConfiguration {
                     // Va antes del GET de abajo, que si no se lo come: el handshake también es un GET
                     .requestMatchers(HttpMethod.GET, "/snippets/*/execution")
                     .permitAll()
+                    .requestMatchers(HttpMethod.GET, "/debug/bad-gateway")
+                    .permitAll()
                     // Endpoint de prueba para ver un 500 en New Relic: público para poder llamarlo sin token.
                     // Temporal, no va a prod. Va antes del GET de abajo, que si no se lo come
                     .requestMatchers(HttpMethod.GET, "/debug/error")
