@@ -30,7 +30,6 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -133,28 +132,32 @@ class RelintTest(
     @Test
     fun `cambiar una regla de formateo no encola nada`() {
         val id = guardarSnippet()
+        val linteoDeCrear = trabajo(id)?.updatedAt
         printScript.rulesResult = RulesResult.Found(listOf(RuleDefinition(REGLA_FORMATO, "Espacios", "1.0", true)))
 
         rules.replace(dueno, RuleKind.FORMAT, listOf(UserRuleData(REGLA_FORMATO, active = true, value = null)))
 
         // La regla sola no relintea: lo hace el formateo al guardar la copia, y acá el fake lo rechaza
-        assertNull(trabajo(id), "se encoló un re-linteo por una regla de formateo")
+        assertEquals(linteoDeCrear, trabajo(id)?.updatedAt, "se encoló un re-linteo por una regla de formateo")
     }
 
     @Test
     fun `un snippet de otro usuario no se toca`() {
         val mio = guardarSnippet()
         val ajeno = guardarSnippet(dueno = otro)
+        val linteoDeCrear = trabajo(ajeno)?.updatedAt
 
         rules.replace(dueno, RuleKind.LINT, listOf(UserRuleData(REGLA, active = true, value = null)))
 
         esperar { trabajo(mio)?.status == JobStatus.FINISHED }
-        assertNull(trabajo(ajeno), "se encoló el re-linteo de un snippet de otro usuario")
+        assertEquals(linteoDeCrear, trabajo(ajeno)?.updatedAt, "se encoló el re-linteo de un snippet de otro usuario")
     }
 
     private fun guardarSnippet(dueno: String = this.dueno): UUID {
         val creado = snippets.create(dueno, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", "println(1);"))
-        return assertIs<CreateSnippetResult.Created>(creado).snippet.id
+        val id = assertIs<CreateSnippetResult.Created>(creado).snippet.id
+        esperar { trabajo(id)?.let { it.attempts >= 1 && it.status != JobStatus.RUNNING } ?: false }
+        return id
     }
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)

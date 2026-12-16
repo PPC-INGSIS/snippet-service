@@ -17,14 +17,17 @@ import java.util.UUID
 class SnippetChangedJobs(
     private val tests: TestRunProducer,
     private val formats: FormatProducer,
+    private val lints: LintProducer,
 ) : SnippetChanged {
     // Recién creado no tiene tests: encolarlos sería un trabajo que corre cero casos
     override fun created(snippetId: UUID) {
         formats.enqueue(snippetId)
+        lints.enqueue(snippetId)
     }
 
     override fun changed(snippetId: UUID) {
         tests.enqueue(snippetId)
         formats.enqueue(snippetId)
+        lints.enqueue(snippetId)
     }
 }

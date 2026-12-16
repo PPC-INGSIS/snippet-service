@@ -6,6 +6,9 @@ import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
+import snippetsearcher.snippets.language.LintViolation
 import java.util.UUID
 
 @Entity
@@ -27,4 +30,8 @@ class Snippet(
     @Enumerated(EnumType.STRING)
     @Column(name = "lint_status", nullable = false)
     var lintStatus: LintStatus = LintStatus.PENDING
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "lint_violations", nullable = false)
+    var lintViolations: List<LintViolation> = emptyList()
 }

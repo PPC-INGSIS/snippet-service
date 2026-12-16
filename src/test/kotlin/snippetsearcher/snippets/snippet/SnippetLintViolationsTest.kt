@@ -11,9 +11,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import snippetsearcher.snippets.TestcontainersConfiguration
-import snippetsearcher.snippets.asset.FakeAssetClient
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
-import snippetsearcher.snippets.language.LintResult
 import snippetsearcher.snippets.language.LintViolation
 import snippetsearcher.snippets.permissions.FakePermissionsClient
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
@@ -36,25 +34,23 @@ class SnippetLintViolationsTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val repository: SnippetRepository,
     @Autowired private val printScript: FakePrintScriptClient,
-    @Autowired private val asset: FakeAssetClient,
     @Autowired private val permissions: FakePermissionsClient,
 ) {
     private val violation = LintViolation("println-argument", "println solo acepta un identificador o un literal", 2, 9)
 
     @BeforeEach
     fun limpiar() {
-        printScript.clear()
-        asset.clear()
         permissions.clear()
     }
 
     @Test
-    fun `GET lint del dueno devuelve las violaciones`() {
-        val id = guardado("auth0|ana")
-        printScript.lintResult = LintResult.Linted(listOf(violation, LintViolation("sin-posicion", "Algo", null, null)))
+    fun `GET lint de un snippet not-compliant devuelve las violaciones guardadas`() {
+        val sinPosicion = LintViolation("sin-posicion", "Algo", null, null)
+        val id = guardado("auth0|ana", LintStatus.NOT_COMPLIANT, listOf(violation, sinPosicion))
 
         lint(id, "auth0|ana").andExpect {
             status { isOk() }
+            jsonPath("$.compliance") { value("not-compliant") }
             jsonPath("$.violations.length()") { value(2) }
             jsonPath("$.violations[0].rule") { value("println-argument") }
             jsonPath("$.violations[0].message") { value(violation.message) }
@@ -66,10 +62,42 @@ class SnippetLintViolationsTest(
     }
 
     @Test
+    fun `GET lint de un snippet compliant devuelve la lista vacia`() {
+        val id = guardado("auth0|ana", LintStatus.COMPLIANT)
+
+        lint(id, "auth0|ana").andExpect {
+            status { isOk() }
+            jsonPath("$.compliance") { value("compliant") }
+            jsonPath("$.violations") { isEmpty() }
+        }
+    }
+
+    @Test
+    fun `GET lint de un snippet pending devuelve la lista vacia aunque haya violaciones guardadas`() {
+        val id = guardado("auth0|ana", LintStatus.PENDING, listOf(violation))
+
+        lint(id, "auth0|ana").andExpect {
+            status { isOk() }
+            jsonPath("$.compliance") { value("pending") }
+            jsonPath("$.violations") { isEmpty() }
+        }
+    }
+
+    @Test
+    fun `GET lint de un snippet failed devuelve la lista vacia aunque haya violaciones guardadas`() {
+        val id = guardado("auth0|ana", LintStatus.FAILED, listOf(violation))
+
+        lint(id, "auth0|ana").andExpect {
+            status { isOk() }
+            jsonPath("$.compliance") { value("failed") }
+            jsonPath("$.violations") { isEmpty() }
+        }
+    }
+
+    @Test
     fun `GET lint de un snippet compartido responde 200`() {
-        val id = guardado("auth0|ana")
+        val id = guardado("auth0|ana", LintStatus.NOT_COMPLIANT, listOf(violation))
         permissions.registerReader(id, "auth0|beto")
-        printScript.lintResult = LintResult.Linted(listOf(violation))
 
         lint(id, "auth0|beto").andExpect {
             status { isOk() }
@@ -80,57 +108,42 @@ class SnippetLintViolationsTest(
     // 404 y no 403, como en el GET: un 403 le confirmaría a cualquiera que ese id existe
     @Test
     fun `GET lint de un snippet de otro usuario responde 404`() {
-        val id = guardado("auth0|ana")
+        val id = guardado("auth0|ana", LintStatus.COMPLIANT)
 
         lint(id, "auth0|intruso").andExpect { status { isNotFound() } }
     }
 
     @Test
-    fun `GET lint de un snippet que cumple devuelve la lista vacia`() {
-        val id = guardado("auth0|ana")
+    fun `GET lint con Permisos caido responde 502`() {
+        val id = guardado("auth0|ana", LintStatus.COMPLIANT)
+        permissions.failWith = "connection refused"
 
-        lint(id, "auth0|ana").andExpect {
-            status { isOk() }
-            jsonPath("$.violations") { isEmpty() }
-        }
-    }
-
-    @Test
-    fun `GET lint que el lenguaje rechaza responde 400 con el mensaje`() {
-        val id = guardado("auth0|ana")
-        printScript.lintResult = LintResult.Rejected("Regla inválida")
-
-        lint(id, "auth0|ana").andExpect {
-            status { isBadRequest() }
-            jsonPath("$.detail") { value("Regla inválida") }
-        }
-    }
-
-    @Test
-    fun `GET lint con PrintScript caido responde 502`() {
-        val id = guardado("auth0|ana")
-        printScript.lintResult = LintResult.Failed("connection refused")
-
-        lint(id, "auth0|ana").andExpect {
+        lint(id, "auth0|beto").andExpect {
             status { isBadGateway() }
-            jsonPath("$.detail") { value("No se pudo lintear el snippet") }
+            jsonPath("$.message") { value("No se pudo verificar el acceso al snippet") }
         }
     }
 
     @Test
-    fun `GET lint no cambia el estado de linteo`() {
-        val id = guardado("auth0|ana")
-        printScript.lintResult = LintResult.Linted(listOf(violation))
+    fun `GET lint no llama a PrintScript`() {
+        val id = guardado("auth0|ana", LintStatus.NOT_COMPLIANT, listOf(violation))
+        val lintCalls = printScript.lintCalls
 
         lint(id, "auth0|ana").andExpect { status { isOk() } }
 
-        assertEquals(LintStatus.PENDING, repository.findById(id).orElseThrow().lintStatus)
+        assertEquals(lintCalls, printScript.lintCalls)
     }
 
-    private fun guardado(ownerId: String): UUID {
+    private fun guardado(
+        ownerId: String,
+        status: LintStatus,
+        violations: List<LintViolation> = emptyList(),
+    ): UUID {
         val id = UUID.randomUUID()
-        asset.put(id, CONTENIDO)
-        repository.save(Snippet(id, ownerId, "Saludo", "Pide un nombre", "printscript", "1.1"))
+        val snippet = Snippet(id, ownerId, "Saludo", "Pide un nombre", "printscript", "1.1")
+        snippet.lintStatus = status
+        snippet.lintViolations = violations
+        repository.save(snippet)
         return id
     }
 
@@ -141,6 +154,5 @@ class SnippetLintViolationsTest(
 
     private companion object {
         val READ = SimpleGrantedAuthority("SCOPE_read:snippets")
-        const val CONTENIDO = "let x: number = 20;\nprintln(x + 1);"
     }
 }

@@ -29,8 +29,9 @@ class SnippetLinter(
         content: String,
     ): LintStatus =
         try {
-            val status = statusOf(snippet, content)
-            repository.updateLintStatus(snippet.id, status)
+            val result = violations(snippet, content)
+            val status = statusOf(snippet, result)
+            repository.updateLint(snippet.id, status, (result as? LintResult.Linted)?.violations.orEmpty())
             snippet.lintStatus = status
             status
         } catch (failure: DataAccessException) {
@@ -43,7 +44,7 @@ class SnippetLinter(
      * Las violaciones del contenido con la versión del snippet y las reglas de linteo activas de su
      * dueño, sin guardar nada. `null` si el lenguaje del snippet no está en el catálogo.
      */
-    fun violations(
+    private fun violations(
         snippet: Snippet,
         content: String,
     ): LintResult? {
@@ -60,9 +61,9 @@ class SnippetLinter(
     // PENDING sí: el servicio del lenguaje falló y otro intento puede funcionar
     private fun statusOf(
         snippet: Snippet,
-        content: String,
+        result: LintResult?,
     ): LintStatus =
-        when (val result = violations(snippet, content)) {
+        when (result) {
             null -> LintStatus.FAILED
             is LintResult.Linted -> if (result.violations.isEmpty()) LintStatus.COMPLIANT else LintStatus.NOT_COMPLIANT
             is LintResult.Rejected -> {

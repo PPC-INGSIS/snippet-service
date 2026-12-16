@@ -2,10 +2,15 @@ package snippetsearcher.snippets.snippet
 
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.springframework.transaction.CannotCreateTransactionException
 import snippetsearcher.snippets.TestcontainersConfiguration
 import snippetsearcher.snippets.asset.FakeAssetConfiguration
 import snippetsearcher.snippets.jobs.JobKind
@@ -18,9 +23,14 @@ import snippetsearcher.snippets.jobs.SnippetJobRepository
 import snippetsearcher.snippets.language.FormatResult
 import snippetsearcher.snippets.language.LintResult
 import snippetsearcher.snippets.language.LintViolation
+import snippetsearcher.snippets.language.RuleKind
 import snippetsearcher.snippets.permissions.FakePermissionsConfiguration
 import snippetsearcher.snippets.printscript.FakePrintScriptClient
 import snippetsearcher.snippets.printscript.FakePrintScriptConfiguration
+import snippetsearcher.snippets.rules.SavedRule
+import snippetsearcher.snippets.rules.SavedRuleId
+import snippetsearcher.snippets.rules.SavedRuleRepository
+import snippetsearcher.snippets.rules.UserRuleData
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -42,6 +52,7 @@ import kotlin.test.assertTrue
  * procesaban con el fake que el otro acababa de configurar para fallar, y el que esperaba un resultado
  * se quedaba esperando. Con stream, grupo y fake propios, cada clase solo ve lo suyo.
  */
+@MockitoSpyBean(types = [SnippetRepository::class])
 @Import(
     TestcontainersConfiguration::class,
     FakePrintScriptConfiguration::class,
@@ -75,6 +86,9 @@ class LintJobTest(
     // parámetros de detekt
     @Autowired
     private lateinit var sweeper: JobSweeper
+
+    @Autowired
+    private lateinit var savedRules: SavedRuleRepository
 
     @BeforeEach
     fun cargarElFake() {
@@ -233,14 +247,132 @@ class LintJobTest(
         assertEquals(1, trabajo.attempts, "le contó un intento a un trabajo que ya estaba corriendo")
     }
 
-    private fun guardarSnippet(): UUID {
-        val creado = snippets.create(DUENO, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", "println(1);"))
-        return assertIs<CreateSnippetResult.Created>(creado).snippet.id
+    @Test
+    fun `un dueno sin reglas activas se lintea sin reglas`() {
+        val dueno = "auth0|lint-${UUID.randomUUID()}"
+        guardarReglas(dueno, RuleKind.LINT, UserRuleData("identifier_format", false, "camel case"))
+        val id = guardarSnippet(dueno)
+        printScript.lastLintRules = null
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        assertEquals(emptyMap(), printScript.lastLintRules)
+        assertEquals(LintStatus.COMPLIANT, estado(id))
     }
+
+    @Test
+    fun `se lintea con las reglas activas de linteo del dueno y la version y el contenido del snippet`() {
+        val dueno = "auth0|lint-${UUID.randomUUID()}"
+        guardarReglas(
+            dueno,
+            RuleKind.LINT,
+            UserRuleData("identifier_format", true, "camel case"),
+            UserRuleData("mandatory-variable-or-literal-in-println", true, null),
+            UserRuleData("inactiva", false, "x"),
+        )
+        guardarReglas(dueno, RuleKind.FORMAT, UserRuleData("if-indent", true, 4))
+        guardarReglas("auth0|otro-${UUID.randomUUID()}", RuleKind.LINT, UserRuleData("de-otro", true, "y"))
+        val id = guardarSnippet(dueno)
+        printScript.lastLintRules = null
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        assertEquals(
+            mapOf("identifier_format" to "camel case", "mandatory-variable-or-literal-in-println" to true),
+            printScript.lastLintRules,
+        )
+        assertEquals("1.1", printScript.lastVersion)
+        assertEquals("println(1);", printScript.lastContent)
+    }
+
+    @Test
+    fun `si la base falla al guardar el estado, el trabajo queda para reintentar`() {
+        val id = guardarSnippet()
+        fallarAlGuardarElEstadoCon(DataAccessResourceFailureException("connection reset"))
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        val trabajo = assertNotNull(trabajo(id))
+        assertEquals(JobStatus.QUEUED, trabajo.status)
+        assertEquals(1, trabajo.attempts)
+    }
+
+    // Sin conexión Spring no lanza DataAccessException sino esta, que no es una DataAccessException
+    @Test
+    fun `si la base no da conexion al guardar el estado, el trabajo queda para reintentar`() {
+        val id = guardarSnippet()
+        fallarAlGuardarElEstadoCon(CannotCreateTransactionException("connection refused"))
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        val trabajo = assertNotNull(trabajo(id))
+        assertEquals(JobStatus.QUEUED, trabajo.status)
+        assertEquals(1, trabajo.attempts)
+    }
+
+    @Test
+    fun `un snippet que rompe reglas guarda sus violaciones`() {
+        val id = guardarSnippet()
+        val violacion = LintViolation(REGLA, "falta un espacio", 1, 1)
+        printScript.lintResult = LintResult.Linted(listOf(violacion))
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        assertEquals(listOf(violacion), violaciones(id))
+    }
+
+    @Test
+    fun `sin violaciones, rechazado o con PrintScript caido no quedan violaciones guardadas`() {
+        listOf(
+            LintResult.Linted(emptyList()),
+            LintResult.Rejected("el código es demasiado grande"),
+            LintResult.Failed("PrintScript no respondió"),
+        ).forEach { resultado ->
+            val id = guardarSnippet()
+            repository.updateLint(id, LintStatus.NOT_COMPLIANT, listOf(LintViolation(REGLA, "vieja", 1, 1)))
+            printScript.lintResult = resultado
+
+            ledger.enqueue(id, JobKind.LINT)
+            job.run(id)
+
+            assertEquals(emptyList(), violaciones(id), "quedaron violaciones con $resultado")
+        }
+    }
+
+    private fun guardarSnippet(dueno: String = DUENO): UUID {
+        val creado = snippets.create(dueno, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", "println(1);"))
+        val id = assertIs<CreateSnippetResult.Created>(creado).snippet.id
+        esperar { trabajo(id)?.let { it.attempts >= 1 && it.status != JobStatus.RUNNING } ?: false }
+        return id
+    }
+
+    private fun guardarReglas(
+        dueno: String,
+        kind: RuleKind,
+        vararg reglas: UserRuleData,
+    ) = savedRules.replace(
+        dueno,
+        LENGUAJE,
+        kind,
+        reglas.map { SavedRule(SavedRuleId(dueno, LENGUAJE, kind, it.id), it.active, it.value) },
+    )
+
+    // Los matchers de Mockito devuelven null y Kotlin no lo acepta acá: el valor después de ?: no se usa
+    private fun fallarAlGuardarElEstadoCon(falla: RuntimeException) =
+        doThrow(falla)
+            .`when`(repository)
+            .updateLint(any() ?: UUID(0, 0), any() ?: LintStatus.PENDING, any() ?: emptyList())
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)
 
     private fun estado(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintStatus
+
+    private fun violaciones(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintViolations
 
     // Más viejo que el lease de 5 minutos del default
     private fun haceRato(): Instant = Instant.now().minusSeconds(600)
@@ -266,6 +398,7 @@ class LintJobTest(
         const val ESPERA_SEGUNDOS = 30L
 
         const val DUENO = "auth0|ana"
+        const val LENGUAJE = "printscript"
 
         // El default de snippets.jobs.max-attempts
         const val MAX_ATTEMPTS = 3

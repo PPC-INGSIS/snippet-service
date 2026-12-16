@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.transaction.annotation.Transactional
+import snippetsearcher.snippets.language.LintViolation
 import java.util.UUID
 
 // JpaSpecificationExecutor es lo que permite armar la consulta del listado con los filtros
@@ -44,5 +45,14 @@ interface SnippetRepository :
     fun updateLintStatus(
         id: UUID,
         status: LintStatus,
+    )
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Snippet s SET s.lintStatus = :status, s.lintViolations = :violations WHERE s.id = :id")
+    fun updateLint(
+        id: UUID,
+        status: LintStatus,
+        violations: List<LintViolation>,
     )
 }
