@@ -1,5 +1,6 @@
 package snippetsearcher.snippets.security
 
+import jakarta.servlet.DispatcherType
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -26,8 +27,13 @@ class SecurityConfiguration {
             .cors(withDefaults())
             .authorizeHttpRequests {
                 it
+                    // Spring Boot arma la respuesta de un error con un forward interno a /error, que también pasa
+                    // por la seguridad. Sin esto caería en el GET de abajo y un 500 sin token llegaría como 401.
+                    // No abre nada: a ese forward solo se llega si el pedido original ya pasó la seguridad
+                    .dispatcherTypeMatchers(DispatcherType.ERROR)
+                    .permitAll()
                     // El healthcheck de Swarm pega sin token: con 401 marcaría sano al contenedor como caído.
-                    // Va primero: Spring usa la primera regla que coincide, y el healthcheck también es un GET
+                    // Antes del GET de abajo: Spring usa la primera regla que coincide, y el healthcheck es un GET
                     .requestMatchers("/actuator/health/**")
                     .permitAll()
                     // El handshake del WebSocket entra sin token: al abrir un WebSocket el browser no
