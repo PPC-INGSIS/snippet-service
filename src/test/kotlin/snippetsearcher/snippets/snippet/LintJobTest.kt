@@ -314,6 +314,36 @@ class LintJobTest(
         assertEquals(1, trabajo.attempts)
     }
 
+    @Test
+    fun `un snippet que rompe reglas guarda sus violaciones`() {
+        val id = guardarSnippet()
+        val violacion = LintViolation(REGLA, "falta un espacio", 1, 1)
+        printScript.lintResult = LintResult.Linted(listOf(violacion))
+
+        ledger.enqueue(id, JobKind.LINT)
+        job.run(id)
+
+        assertEquals(listOf(violacion), violaciones(id))
+    }
+
+    @Test
+    fun `sin violaciones, rechazado o con PrintScript caido no quedan violaciones guardadas`() {
+        listOf(
+            LintResult.Linted(emptyList()),
+            LintResult.Rejected("el código es demasiado grande"),
+            LintResult.Failed("PrintScript no respondió"),
+        ).forEach { resultado ->
+            val id = guardarSnippet()
+            repository.updateLint(id, LintStatus.NOT_COMPLIANT, listOf(LintViolation(REGLA, "vieja", 1, 1)))
+            printScript.lintResult = resultado
+
+            ledger.enqueue(id, JobKind.LINT)
+            job.run(id)
+
+            assertEquals(emptyList(), violaciones(id), "quedaron violaciones con $resultado")
+        }
+    }
+
     private fun guardarSnippet(dueno: String = DUENO): UUID {
         val creado = snippets.create(dueno, NewSnippet("Saludo", "Imprime 1", "printscript", "1.1", "println(1);"))
         val id = assertIs<CreateSnippetResult.Created>(creado).snippet.id
@@ -334,11 +364,15 @@ class LintJobTest(
 
     // Los matchers de Mockito devuelven null y Kotlin no lo acepta acá: el valor después de ?: no se usa
     private fun fallarAlGuardarElEstadoCon(falla: RuntimeException) =
-        doThrow(falla).`when`(repository).updateLintStatus(any() ?: UUID(0, 0), any() ?: LintStatus.PENDING)
+        doThrow(falla)
+            .`when`(repository)
+            .updateLint(any() ?: UUID(0, 0), any() ?: LintStatus.PENDING, any() ?: emptyList())
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.LINT)).orElse(null)
 
     private fun estado(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintStatus
+
+    private fun violaciones(snippetId: UUID) = repository.findById(snippetId).orElse(null)?.lintViolations
 
     // Más viejo que el lease de 5 minutos del default
     private fun haceRato(): Instant = Instant.now().minusSeconds(600)

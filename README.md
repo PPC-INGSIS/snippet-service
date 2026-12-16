@@ -7,7 +7,7 @@ No ejecuta ni valida código. Para eso le pide al servicio del lenguaje que corr
 ## Qué guarda
 
 - Los datos del snippet: nombre, descripción, lenguaje, versión y dueño.
-- El estado de linteo de cada snippet: si cumple las reglas de linteo de su dueño. Solo el estado, no las violaciones.
+- El estado de linteo de cada snippet: si cumple las reglas de linteo de su dueño y, si no, qué violaciones tiene.
 - Los tests de cada snippet: nombre, entradas y salidas esperadas, y **cómo salió cada uno la última vez** que corrió.
 - Los **trabajos en segundo plano** de cada snippet: si quedan tests por correr o linteo por hacer, en qué estado están y cuántas veces se intentaron.
 - Las reglas de formateo y de linteo que eligió cada usuario: si están activas y su valor. Solo las que tocó: las demás salen con el default de PrintScript.
@@ -180,7 +180,7 @@ El `compliance` es el del **contenido que se muestra** —la copia formateada si
 |---|---|
 | `compliant` | Se linteó y no tiene ninguna violación |
 | `not-compliant` | Se linteó y tiene una o más violaciones, de cualquier severidad |
-| `pending` | Todavía no se pudo lintear (el servicio del lenguaje falló o no contestó) y se va a reintentar |
+| `pending` | Todavía no se linteó (el linteo corre en segundo plano), o el servicio del lenguaje falló o no contestó y se va a reintentar |
 | `failed` | No se puede lintear así como está: el lenguaje lo rechazó (reglas inválidas, código que no pudo analizar). Reintentar no lo cambia |
 
 | Status | Cuándo |
@@ -324,15 +324,16 @@ GET /snippets/{id}/lint
 ```
 
 ```json
-{ "violations": [{ "rule": "println-argument", "message": "...", "line": 2, "column": 9 }] }
+{ "compliance": "not-compliant", "violations": [{ "rule": "println-argument", "message": "...", "line": 2, "column": 9 }] }
 ```
 
-- **No guarda nada.** No cambia el `compliance` del snippet ni encola trabajos: ese estado lo siguen dejando crear, actualizar y los trabajos en segundo plano.
-- **Se lintea lo que ve el usuario**, el mismo contenido que devuelve `GET /snippets/{id}`.
-- **La versión es la del snippet y las reglas son las de linteo activas de su dueño**, no las de quien pide.
+- **Lee lo que dejó el último linteo, no lintea.** No llama a PrintScript ni al asset service: las violaciones las guarda el trabajo de linteo en segundo plano, junto con el estado.
+- **`compliance` es el mismo estado que devuelve `GET /snippets/{id}`** (ver [Un snippet](#un-snippet)). Con `pending` el linteo todavía no terminó, y con `failed` no se pudo lintear.
+- **`violations` solo trae algo si `compliance` es `not-compliant`.** En cualquier otro estado es una lista vacía, así que una lista vacía no alcanza para decir que cumple: hay que mirar `compliance`.
+- **Las reglas son las de linteo activas del dueño** al momento del último linteo, no las de quien pide.
 - **Quien tiene lectura puede verlas**, no solo el dueño, igual que el `GET`.
-- Lista vacía si cumple todas las reglas. `line` y `column` pueden ser `null`: no toda violación tiene una posición.
-- Status: `200`, `400` con el mensaje de PrintScript si no pudo lintearlo, `404` si no existe o no lo podés leer, `500` si el lenguaje del snippet no está en el catálogo o falta su contenido, `502` si PrintScript, Permisos o el asset service no contestaron.
+- `line` y `column` pueden ser `null`: no toda violación tiene una posición.
+- Status: `200`, `404` si no existe o no lo podés leer, `502` si Permisos no contestó.
 
 ### Usuarios y lenguajes
 
