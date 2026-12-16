@@ -1,8 +1,11 @@
 package snippetsearcher.snippets.security
 
+import jakarta.servlet.ServletException
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -150,5 +153,13 @@ class SecurityConfigurationTest(
             }.andExpect {
                 status { isUnauthorized() }
             }
+    }
+
+    @Test
+    fun `el endpoint de error de prueba no pide token y termina en la excepcion`() {
+        // MockMvc no arma la página de error de Spring Boot: la excepción sin atrapar sale del pedido.
+        // Si la seguridad lo frenara, respondería 401 y no habría excepción
+        val error = assertThrows<ServletException> { mockMvc.get("/debug/error") }
+        assertInstanceOf(IllegalStateException::class.java, error.cause)
     }
 }
