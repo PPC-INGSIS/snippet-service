@@ -14,6 +14,5 @@ class ErrorDemoController {
     fun fallar(): Nothing {
         log.error("Error de prueba para New Relic")
         error("Error de prueba para New Relic")
-        throw RuntimeException("Error de prueba para New Relic")
     }
 }
