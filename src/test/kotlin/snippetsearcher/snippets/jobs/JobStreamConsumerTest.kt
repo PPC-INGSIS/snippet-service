@@ -2,8 +2,11 @@ package snippetsearcher.snippets.jobs
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.data.redis.connection.stream.StreamRecords
 import org.springframework.data.redis.core.RedisTemplate
+import reactor.core.publisher.Mono
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -36,6 +39,10 @@ class JobStreamConsumerTest {
 
         // Lo que hace la librería con cada mensaje
         fun entregar(value: String) = onMessage(StreamRecords.newRecord().ofObject(value).withStreamKey("stream"))
+
+        fun fallarLectura(error: Throwable) {
+            Mono.from(options().resumeFunction.apply(error)).block(Duration.ofSeconds(5))
+        }
     }
 
     // El deadlock de #102: el trabajo bloquea, y si corriera en el hilo que entrega, ese hilo no vuelve
@@ -105,5 +112,12 @@ class JobStreamConsumerTest {
         consumidor.destroy()
 
         consumidor.entregar("tarde")
+    }
+
+    @Test
+    fun `un error al leer de Redis no corta la recepcion`() {
+        val consumidor = Prueba { error("no tendría que correr") }
+
+        consumidor.fallarLectura(RedisConnectionFailureException("Redis caído"))
     }
 }
