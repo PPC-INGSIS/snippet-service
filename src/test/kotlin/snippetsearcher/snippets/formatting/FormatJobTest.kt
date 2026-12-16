@@ -3,6 +3,7 @@ package snippetsearcher.snippets.formatting
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -174,13 +175,15 @@ class FormatJobTest(
         printScript.formatResult = FormatResult.Failed("PrintScript no respondió")
         val id = guardarSnippet()
         esperarElFormateo(id)
+        esperarElLinteo(id)
+        val linteoDeCrear = trabajoDeLinteo(id)?.updatedAt
         doThrow(DataAccessResourceFailureException("connection reset")).`when`(ledger).enqueue(id, JobKind.LINT)
 
         printScript.formatResult = FormatResult.Formatted(FORMATEADO)
         formatJob.run(id)
 
         assertEquals(JobStatus.QUEUED, trabajo(id)?.status, "sin el linteo asentado el formateo no está terminado")
-        assertNull(trabajoDeLinteo(id))
+        assertEquals(linteoDeCrear, trabajoDeLinteo(id)?.updatedAt)
     }
 
     /*
@@ -193,6 +196,7 @@ class FormatJobTest(
         printScript.lintResult = LintResult.Linted(listOf(LintViolation("una-regla", "falta un espacio", 1, 1)))
         val id = guardarSnippet()
         esperarElFormateo(id)
+        esperarElLinteo(id)
         assertEquals(LintStatus.NOT_COMPLIANT, estadoDeLinteo(id))
 
         printScript.formatResult = FormatResult.Formatted(FORMATEADO)
@@ -212,7 +216,7 @@ class FormatJobTest(
         esperarElFormateo(id)
 
         // Sin copia formateada se sigue leyendo el original, que ya se linteó al crear
-        assertNull(trabajoDeLinteo(id))
+        verify(ledger).enqueue(id, JobKind.LINT)
     }
 
     @Test
@@ -236,6 +240,10 @@ class FormatJobTest(
      */
     private fun esperarElFormateo(snippetId: UUID) {
         esperar { trabajo(snippetId)?.let { it.attempts >= 1 && it.status != JobStatus.RUNNING } ?: false }
+    }
+
+    private fun esperarElLinteo(snippetId: UUID) {
+        esperar { trabajoDeLinteo(snippetId)?.let { it.attempts >= 1 && it.status != JobStatus.RUNNING } ?: false }
     }
 
     private fun trabajo(snippetId: UUID) = jobs.findById(SnippetJobId(snippetId, JobKind.FORMAT)).orElse(null)

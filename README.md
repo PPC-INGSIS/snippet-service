@@ -217,7 +217,7 @@ POST /snippets
 | `502` | `{"message": "..."}` | PrintScript, el asset service o Permisos no contestaron |
 
 - **`extension` no se manda, se deriva del lenguaje.** Es del catálogo, no del snippet: `printscript` → `ps`. Si viajara en el pedido, dos snippets del mismo lenguaje podrían tener extensiones distintas. Viene en la respuesta porque la UI la usa para el nombre del archivo al descargar.
-- **Se lintea al crear, después de guardar**, con las reglas de linteo activas del dueño, y la respuesta trae el estado (ver [Un snippet](#un-snippet)). Si el lenguaje falla o rechaza lintear, el pedido igual sale `201`, con el snippet en `pending` o `failed`.
+- **Se crea en `pending` y se lintea en segundo plano**, con las reglas de linteo activas del dueño: el pedido contesta sin esperar a PrintScript, y el estado final se ve al volver a pedir el snippet (ver [Un snippet](#un-snippet)).
 - **Un fallo a mitad de camino no deja basura.** Crear son tres pasos (validar, guardar el contenido, registrar al dueño) y el que falla deshace lo que los anteriores hicieron **solo para ese id**. Por eso un 502 tarda un poco más que un 201.
 
 ### Reemplazar, borrar y compartir
@@ -230,7 +230,7 @@ POST   /snippets/{id}/share
 
 `PUT` recibe los mismos campos que `POST` y es un **reemplazo total**: lo que no venga se pierde. Devuelve el snippet actualizado con `200`, y los mismos `400`, `404` y `502` que crear. Además **deja los tests del snippet corriendo en segundo plano** y contesta sin esperarlos (ver [Los tests de un snippet](#los-tests-de-un-snippet)).
 
-Al reemplazarlo, el snippet pasa a `pending` y **se vuelve a lintear con el contenido nuevo**, igual que al crear: la respuesta trae el estado nuevo, y si el lenguaje falla o rechaza lintear, el pedido igual sale `200`, con el snippet en `pending` o `failed`. Nunca queda el estado del contenido anterior.
+Al reemplazarlo, el snippet pasa a `pending` y **se vuelve a lintear con el contenido nuevo**, en segundo plano, igual que al crear: la respuesta trae `pending`, y el estado nuevo se ve al volver a pedir el snippet. Nunca queda el estado del contenido anterior.
 
 `DELETE` devuelve **`204`** sin cuerpo, o `404` si no existe o no es tuyo. Borra la fila, el contenido y los accesos; si la limpieza de esos dos falla, queda en el log pero la respuesta sigue siendo `204`: para el que pidió, el snippet ya no está.
 

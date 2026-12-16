@@ -28,7 +28,6 @@ class SnippetWriter(
     private val languages: LanguageCatalog,
     private val assetClient: AssetClient,
     private val permissionsClient: PermissionsClient,
-    private val linter: SnippetLinter,
     transactionManager: PlatformTransactionManager,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -127,8 +126,6 @@ class SnippetWriter(
                     }
                 },
             )
-        // Después del commit y fuera de la transacción: no se retiene una conexión esperando al lenguaje
-        if (result is UpdateSnippetResult.Updated) linter.lint(result.snippet, changes.content)
         return result
     }
 
@@ -196,7 +193,6 @@ class SnippetWriter(
             }
         // Cambio de estado: se creó algo. El "quién" sale del MDC
         log.info("Snippet creado: id={} lenguaje={} version={}", guardado.id, guardado.language, guardado.version)
-        linter.lint(guardado, newSnippet.content)
         return CreateSnippetResult.Created(guardado)
     }
 
